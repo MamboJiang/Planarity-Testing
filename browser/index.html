@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Planarity Testing</title>
+  <title>Planarity Inspector</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="editor.css">
   <script defer src="input.js"></script>
@@ -12,13 +12,19 @@
   <script defer src="drawing.js"></script>
   <script defer src="proof.js"></script>
   <script defer src="obstruction.js"></script>
+  <script defer src="motion.js"></script>
   <script defer src="graph.js"></script>
   <script defer src="editor.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
   <header class="menubar">
-    <h1>Planarity Testing</h1>
+    <h1>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
+        <path d="M8.59 10.49 15.42 6.51M8.59 13.51 15.42 17.49"/>
+      </svg>Planarity Inspector
+    </h1>
     <button id="new">New</button>
     <span id="filename"></span>
     <button id="import" title="Import graph">
@@ -36,6 +42,13 @@
         <section id="analysis" aria-label="Planarity result" hidden>
           <div class="analysis-bar">
             <strong id="verdict" role="status"></strong>
+            <label id="layout-control" hidden><span>Layout</span>
+              <select id="layout" aria-label="Layout">
+                <option value="planar" id="automatic">Automatic</option>
+                <option value="force">Force-directed</option>
+                <option value="compare" id="triangulation">Triangulation</option>
+              </select>
+            </label>
             <button id="edit">Edit graph</button>
           </div>
           <div id="viewport">
@@ -92,13 +105,12 @@
           <h2 id="proof-title"></h2>
           <p id="reason"></p>
           <p id="summary"></p>
-          <button id="compare" hidden>Compare with triangulation</button>
         </div>
       </section>
     </div>
     <div class="notes">
       <section><h2>Draw a graph</h2><p>Click to add vertices. Choose <b>Edge</b> and click two vertices to connect them. Use <b>Select</b> to move a vertex or select a vertex or edge for deletion.</p></section>
-      <section><h2>Test planarity</h2><p>Choose <b>Run</b> to watch the graph redraw, or <b>Step</b> to advance one edge at a time. Red edges show a K₅ or K₃,₃ subdivision. A crossing without a circle is not a vertex.</p></section>
+      <section><h2>Test planarity</h2><p>Choose <b>Run</b> to watch the graph untangle. For planar graphs, use <b>Layout</b> to try different drawings. For non-planar graphs, use <b>Step</b> to follow the red edges of a K₅ or K₃,₃ subdivision.</p></section>
       <section><h2>Enter an edge list</h2><p>Type two vertex names per line, separated by a space. Choose <b>Load graph</b> to update the drawing. You can also import a local file or paste node-link JSON.</p></section>
     </div>
     <noscript>Enable JavaScript to run the planarity test locally.</noscript>

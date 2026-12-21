@@ -53,6 +53,29 @@ test('branches respect rotation and align children by depth', () => {
   for (const v of [4, 5, 6]) close(points.get(v)[1], 0);
 });
 
+test('a branching tail grows outward without distorting its square', () => {
+  const edges = [...cycle(4), [0, 4], [4, 5], [4, 6]];
+  const points = layout(7, edges);
+  for (const [a, b] of edges) close(distance(points.get(a), points.get(b)), 2);
+  close(distance(points.get(0), points.get(2)), 2 * Math.SQRT2);
+  close(distance(points.get(2), points.get(4)), 2 * Math.SQRT2 + 2);
+});
+
+test('leaves on opposite faces of a square stay on the correct side', () => {
+  const points = layout(6, [...cycle(4), [0, 4], [2, 5]]);
+  const center = [0, 1].map(i => (points.get(0)[i] + points.get(2)[i]) / 2);
+  const radii = [4, 5].map(v => distance(center, points.get(v))).sort((a, b) => a - b);
+  close(radii[0], 0);
+  assert.ok(radii[1] > distance(center, points.get(0)));
+});
+
+test('the common junction of two equal cycles sits between them', () => {
+  const points = layout(7, [...cycle(4), [0, 4], [4, 5], [5, 6], [6, 0]]);
+  for (const [a, b] of [[1, 4], [2, 5], [3, 6]]) {
+    for (const i of [0, 1]) close((points.get(a)[i] + points.get(b)[i]) / 2, points.get(0)[i]);
+  }
+});
+
 test('only the requested component is drawn, and collapsed interiors fall back', () => {
   const rotation = Planarity.embedding(10, [...cycle(4, 6), [6, 8],
     ...[2, 3, 4, 5].flatMap(v => [[0, v], [1, v]])]);

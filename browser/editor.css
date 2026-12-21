@@ -65,3 +65,6 @@
   #editor .ed-toolbar { gap: 3px }
   #editor button { padding-inline: 6px; font-size: 11px }
 }
+@media (max-width: 460px) {
+  #editor .ed-status { display: grid; align-content: center; gap: 1px; min-height: 48px }
+}

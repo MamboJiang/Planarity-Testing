@@ -2,9 +2,10 @@
   const $ = id => document.getElementById(id);
   const svg = $('graph');
   const source = $('source');
+  const layout = $('layout');
   const history = [];
-  let graph, editor, proof, drawing, steps, selected, current, total, animation, originalScreen;
-  let listed = '', dirty = false, comparing = false;
+  let graph, editor, proof, drawing, steps, selected, current, total, animation, originalScreen, settling;
+  let listed = '', dirty = false;
   const empty = () => ({ labels: [], edges: [], points: [] });
 
   function asJSON() {
@@ -44,6 +45,8 @@
 
   function stop() {
     cancelAnimationFrame(animation);
+    cancelAnimationFrame(settling);
+    settling = 0;
     animation = 0;
     $('play-label').textContent = 'Run';
     $('play-icon').setAttribute('d', 'M6 4v16l13-8Z');
@@ -118,23 +121,50 @@
   }
 
   function paint() {
-    const mix = (1 - Math.cos(Math.PI * Math.min(current, 1))) / 2;
-    drawing.frame(mix, current - 1, selected);
+    drawing.frame(current, selected);
     $('progress').value = current;
     $('prev').disabled = current === 0;
-    $('jump').hidden = current === total;
+    $('jump').hidden = current === total || proof.planar;
     $('jump').textContent = proof.planar ? 'Redraw' : 'Show ' + proof.type;
     $('next').disabled = current === total;
     $('counter').textContent = 'Step ' + Math.ceil(current) + ' / ' + total;
     if (proof.planar) {
-      $('stage').textContent = (current === 0 ? 'Input' : current === 1 ? 'Planar drawing' : 'Redrawing') + ' · ' + countCrossings();
+      const state = layout.value === 'force' ? 'Drag to pull neighbors'
+        : current === 0 ? 'Starting positions' : current === 1 ? layout.selectedOptions[0].textContent : 'Redrawing';
+      $('stage').textContent = state + ' · ' + countCrossings();
     } else {
       const edge = steps[Math.ceil(current) - 2];
-      $('stage').textContent = current === 0 ? 'Input drawing' : current < 1 ? 'Moving the vertices' :
-        current === 1 ? 'Branch vertices in position' : current === total
+      $('stage').textContent = current === 0 ? 'Input drawing' : current <= 1 ? 'Finding the ' + proof.type + ' paths' :
+        current === total
           ? proof.type + ' · ' + steps.length + ' original edges in red'
           : 'Tracing ' + edge.map(v => graph.labels[v]).join(' – ');
     }
+  }
+
+  function showLayout(screen) {
+    const mode = layout.value;
+    const kind = proof.layouts.length === 1 ? proof.layouts[0] : 'mixed';
+    const descriptions = {
+      cycle: ['Regular polygon', 'Follow the edges around the cycle. Every side has the same length.'],
+      path: ['Straight path', 'The vertices run in order from one endpoint to the other.'],
+      grid: ['Rectangular grid', 'The vertices follow the rows and columns of the grid.'],
+      mixed: ['By component', 'Each connected component gets its own layout.'],
+      isolate: ['Single vertex', 'The vertex has no incident edges.'],
+      balanced: ['Balanced', 'The drawing uses the branches and faces of the graph to space its vertices.'],
+      canonical: ['Planar grid', 'For this graph the drawing uses temporary diagonals to place the vertices, then adjusts their spacing.'],
+      force: ['Force-directed', 'Drag a vertex. Its neighbors follow as the edges pull together and the vertices repel one another.'],
+      compare: ['Triangulation', 'Temporary diagonals guide the drawing. Only the original edges are shown.'],
+    };
+    $('automatic').textContent = descriptions[kind][0];
+    const [title, reason] = descriptions[mode === 'planar' ? kind : mode];
+    $('proof-title').textContent = title;
+    $('reason').textContent = reason;
+    $('summary').textContent = mode === 'force'
+      ? 'Physics can introduce crossings. Choose ' + descriptions[kind][0] + ' to restore a crossing-free drawing.'
+      : 'The Left–Right test checks the graph’s connections. Moving vertices changes the drawing but keeps those connections.';
+    drawing = GraphView.mount(svg, graph, proof, GraphView.scene(graph, proof, mode), screen);
+    current = 0;
+    paint();
   }
 
   function analyze(inputScreen) {
@@ -152,23 +182,15 @@
     const { planar, type } = proof;
     $('verdict').textContent = planar ? 'Planar' : 'Non-planar · ' + type;
     $('verdict').className = planar ? 'planar' : '';
-    comparing = false;
-    $('compare').hidden = !planar || !proof.layouts.some(mode => ['cycle', 'grid', 'balanced'].includes(mode)) || graph.labels.length < 4;
-    $('compare').textContent = 'Compare with triangulation';
-    $('reason').hidden = false;
+    layout.value = 'planar';
+    $('layout-control').hidden = !planar || graph.labels.length < 2;
+    steps = (proof.paths || []).flatMap(({ vertices }) => vertices.slice(1).map((v, i) => [vertices[i], v]));
+    total = 1 + steps.length;
+    current = 0;
+    $('progress').max = total;
     if (planar) {
-      const layout = proof.layouts.length === 1 ? proof.layouts[0] : 'mixed';
-      $('proof-title').textContent = 'Planar drawing';
-      $('reason').textContent = ({
-        cycle: 'The vertices follow the cycle in order around a regular polygon. No triangulation is needed.',
-        path: 'The path is laid out in order from one endpoint to the other.',
-        grid: 'The vertices follow the rows and columns of the grid.',
-        mixed: 'Connected components are drawn separately.',
-        isolate: 'The vertex has no incident edges.',
-        balanced: 'The layout spaces vertices according to the shape of the graph.',
-        canonical: 'Temporary diagonals guide the layout. The drawing keeps only the input edges.',
-      })[layout];
-      $('summary').textContent = 'Moving a vertex can change the crossings in the drawing without changing planarity.';
+      $('triangulation').hidden = graph.labels.length < 4 || proof.layouts.every(mode => ['path', 'isolate'].includes(mode));
+      showLayout(inputScreen);
     } else {
       $('proof-title').textContent = type + (proof.witness.length > proof.paths.length ? ' subdivision' : ' subgraph');
       $('reason').textContent = proof.witness.length + ' of ' + graph.edges.length + ' edges form ' + proof.paths.length +
@@ -176,14 +198,9 @@
       $('summary').textContent = proof.right.length
         ? 'Each of three vertices connects to all three opposite vertices. K₃,₃ has 9 edges, exceeding the planar bipartite limit of 8 for six vertices.'
         : 'Every pair of the five vertices is connected. K₅ has 10 edges, exceeding the simple planar limit of 9 for five vertices.';
+      drawing = GraphView.mount(svg, graph, proof, GraphView.scene(graph, proof, 'redraw'), inputScreen);
+      paint();
     }
-    steps = (proof.paths || []).flatMap(({ vertices }) => vertices.slice(1).map((v, i) => [vertices[i], v]));
-    total = 1 + steps.length;
-    current = 0;
-    $('progress').max = total;
-    const target = GraphView.scene(graph, proof, planar ? 'planar' : 'redraw');
-    drawing = GraphView.mount(svg, graph, proof, target, inputScreen);
-    paint();
   }
 
   function start() {
@@ -193,24 +210,19 @@
     $('selection').hidden = true;
   }
 
-  // Step 1 moves the entire drawing. The following steps trace one original
-  // edge at a time, in order along the actual paths in the obstruction.
+  // Both playback speeds visit the same positions, including on the way back.
   function animate(end, direct = false) {
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const begin = current;
-    const startTime = performance.now();
-    const duration = 1100;
+    const reduced = direct && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const direction = end > current ? 1 : -1;
+    const planarDuration = layout.value === 'force' ? 2100 : 1650;
     $('play-label').textContent = 'Pause';
     $('play-icon').setAttribute('d', 'M5 4h5v16H5ZM14 4h5v16h-5Z');
-    let last = startTime;
+    let last;
     function frame(time) {
-      const direction = end > begin ? 1 : -1;
-      const speed = current < 1 || (current === 1 && direction < 0) ? 1450 : 540;
-      if (direct) {
-        const progress = Math.min(1, (time - startTime) / duration);
-        current = progress === 1 ? end : begin < 1 ? begin + (1 - begin) * progress : begin + (end - begin) * progress;
-      }
-      else current += direction * (time - last) / speed;
+      const first = current < 1 || (current === 1 && direction < 0);
+      const duration = proof.planar ? planarDuration
+        : direct ? (first ? 540 : 2100 / steps.length) : (first ? 920 : 575);
+      current += direction * Math.min(64, time - (last ?? time)) / duration;
       if (reduced || direction * (current - end) >= 0) current = end;
       last = time;
       paint();
@@ -220,20 +232,13 @@
     animation = requestAnimationFrame(frame);
   }
 
-  $('compare').onclick = () => {
+  function screenPoints() {
+    const rect = svg.getBoundingClientRect();
+    return drawing.coords.map(([x, y]) => [x + rect.left, y + rect.top]);
+  }
+  layout.onchange = () => {
     start();
-    comparing = !comparing;
-    const target = GraphView.scene(graph, proof, comparing ? 'compare' : 'planar');
-    const before = svg.getBoundingClientRect();
-    const screen = drawing.coords.map(([x, y]) => [x + before.left, y + before.top]);
-    drawing = GraphView.mount(svg, graph, proof, target, screen);
-    current = 0;
-    $('compare').textContent = comparing ? 'Return to planar layout' : 'Compare with triangulation';
-    $('proof-title').textContent = comparing ? 'Triangulated layout' : 'Planar drawing';
-    $('reason').hidden = comparing;
-    $('summary').textContent = comparing
-      ? 'Temporary diagonals guide vertex placement. The drawing keeps the original edges.'
-      : 'Moving a vertex can change the crossings in the drawing without changing planarity.';
+    showLayout(screenPoints());
     animate(total, true);
   };
   $('test').onclick = $('jump').onclick = () => { start(); animate(total, true); };
@@ -247,7 +252,7 @@
   $('prev').onclick = () => { start(); animate(Math.max(0, Math.ceil(current) - 1)); };
   function reset() {
     start();
-    if (proof.planar) analyze(originalScreen);
+    if (proof.planar) return showLayout(originalScreen);
     current = 0;
     for (const p of drawing.offsets) p.fill(0);
     $('fit').click();
@@ -278,18 +283,17 @@
     history.push(graph);
     graph = { ...graph, edges: graph.edges.filter((_, i) => i !== selected) };
     updateSource();
-    analyze();
+    analyze(screenPoints());
     animate(total, true);
   };
   $('undo').onclick = () => {
     graph = history.pop();
     updateSource();
-    analyze();
-    current = total;
-    paint();
+    analyze(screenPoints());
+    animate(total, true);
   };
 
-  let drag;
+  let drag, lastMove;
   function move(v, dx, dy) {
     if (v === null) {
       drawing.camera.x += dx;
@@ -298,6 +302,21 @@
       const offset = drawing.offsets[v], [x, y] = drawing.coords[v];
       offset[0] += (Math.max(16, Math.min(svg.clientWidth - 16, x + dx)) - x) / drawing.camera.zoom;
       offset[1] += (Math.max(16, Math.min(svg.clientHeight - 16, y + dy)) - y) / drawing.camera.zoom;
+      lastMove = performance.now();
+      if (layout.value === 'force' && !settling) {
+        const tick = drawing.relax(v);
+        let last = lastMove;
+        function settle(time) {
+          last = Math.max(last, time - 64);
+          while (last + 1000 / 60 <= time) {
+            tick();
+            last += 1000 / 60;
+          }
+          paint();
+          settling = time - lastMove < 1600 ? requestAnimationFrame(settle) : 0;
+        }
+        settling = requestAnimationFrame(settle);
+      }
     }
     paint();
   }

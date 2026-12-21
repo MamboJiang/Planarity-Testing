@@ -34,7 +34,8 @@ button:disabled { opacity: .53; cursor: default }
   min-height: 54px; padding: 6px 15px; background: #f8f8f8;
   border: 1px solid #e6e6e6; border-bottom-width: 4px;
 }
-h1 { font-weight: 450; font-size: 20px; font-variant: small-caps; letter-spacing: .03em; margin-right: 20px; white-space: nowrap }
+h1 { display: flex; align-items: center; font-weight: 500; font-size: 19px; margin-right: 16px; white-space: nowrap }
+h1 svg { width: 23px; height: 23px; color: #168ab2 }
 .menubar svg { margin-right: 6px }
 #filename { color: #666; margin-left: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 #import { margin-left: auto }
@@ -45,8 +46,10 @@ main { margin: 20px 15px 32px }
 #analysis { display: grid; grid-template-rows: auto minmax(0,1fr) auto }
 .source-bar, .analysis-bar { min-height: 36px; margin-bottom: 12px }
 .source-bar label { margin-right: auto; font-size: 15px; font-weight: 500 }
-.analysis-bar { justify-content: space-between }
-#verdict { color: var(--accent); font-size: 16px }
+.analysis-bar { flex-wrap: wrap }
+#layout-control { display: flex; align-items: center; gap: 7px; color: #555; font-size: 13px }
+#layout { font: inherit; color: #333; background: white; border: 1px solid #ccc; border-radius: 3px; height: 32px; padding: 0 5px }
+#verdict { margin-right: auto; color: var(--accent); font-size: 16px }
 #verdict.planar { color: #197c36 }
 #viewport { position: relative; min-height: 0 }
 #graph { width: 100%; position: absolute; height: 100%; inset: 0; touch-action: none; cursor: grab; -webkit-user-select: none; user-select: none }
@@ -81,7 +84,6 @@ main { margin: 20px 15px 32px }
 #error { color: #b02d28; margin-top: 9px; overflow-wrap: anywhere }
 #explanation { margin-top: 15px }
 #explanation h2 { font-size: 17px }
-#compare { margin-top: 12px }
 h2 { font-size: 21px; font-weight: 450; line-height: 1.3 }
 p { margin-top: 7px }
 .notes { margin-top: 34px; padding-top: 30px; border-top: 1px solid #eee; display: grid; gap: 30px; grid-template-columns: repeat(3,minmax(0,1fr)) }
@@ -112,8 +114,16 @@ p { margin-top: 7px }
   .status { flex-wrap: wrap }
 }
 @media (max-width: 460px) {
+  .status { display: grid; align-content: center; gap: 1px; min-height: 48px }
+  #layout-control span, h1 svg { display: none }
+  #layout { font-size: 12px; max-width: 123px }
+  #edit { padding-inline: 7px }
   .menubar button svg { display: none }
   .menubar button { font-size: 11px; padding-inline: 5px }
   .playback { gap: 4px }
   #test, #jump { padding-inline: 5px; font-size: 11px }
+}
+@media (max-width: 359px) {
+  h1 { font-size: 15px; margin-right: 0 }
+  .menubar button { padding-inline: 3px }
 }

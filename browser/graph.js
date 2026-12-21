@@ -18,7 +18,7 @@ globalThis.GraphView = (() => {
     return points;
   }
 
-  // A deterministic starting view for non-planar files without coordinates.
+  // A deterministic starting view for files without coordinates.
   // This heuristic never decides planarity or changes the highlighted paths.
   function spread(graph) {
     const points = circle([...graph.labels.keys()]);
@@ -53,7 +53,7 @@ globalThis.GraphView = (() => {
       mode === 'compare' ? planarDrawing(proof.rotation, null, true) :
       mode === 'redraw' ? obstructionDrawing(graph, proof) : graph.points;
     const edges = graph.edges.map(([a, b], id) => ({ a, b, id, path: proof.pathOf?.[id] ?? -1 }));
-    return { points, edges };
+    return { points, edges, mode };
   }
 
   function fit(points, width, height) {
@@ -63,8 +63,11 @@ globalThis.GraphView = (() => {
       r = Math.max(r, x); b = Math.max(b, y);
     }
     const pad = width < 500 ? 27 : 42;
-    const k = r === l && t === b ? 1 : Math.min((width - 2 * pad) / (r - l), (height - 2 * pad) / (b - t));
-    return points.map(([x, y]) => [(x - (l + r) / 2) * k, (y - (t + b) / 2) * k]);
+    // Reserve the bottom strip for the zoom controls, especially at the
+    // lower-right corner of a grid or a two-column drawing.
+    const k = r === l && t === b ? 1 : Math.min((width - 2 * pad) / (r - l), (height - 90) / (b - t));
+    const shift = Math.min(0, (height - (b - t) * k) / 2 - 60);
+    return points.map(([x, y]) => [(x - (l + r) / 2) * k, (y - (t + b) / 2) * k + shift]);
   }
 
   // Bend an extra edge around the pattern if it would otherwise run
@@ -116,62 +119,90 @@ globalThis.GraphView = (() => {
       }, label.length > 6 ? label.slice(0, 4) + '…' : label);
       return { node, disk, text };
     });
-    let from, to, w, h;
+    let w, h, sample;
     const camera = { x: 0, y: 0, zoom: 1 };
     const offsets = points.map(() => [0, 0]);
     const coords = points.map(() => [0, 0]);
+    const positions = points.map(() => [0, 0]);
     const box = svg.getBoundingClientRect();
     const initial = inputScreen?.map(([x, y]) => [x - box.left - box.width / 2, y - box.top - box.height / 2]);
     function resize() {
+      if (w === svg.clientWidth && h === svg.clientHeight) return;
       w = svg.clientWidth;
       h = svg.clientHeight;
-      from = initial && Math.abs(w - box.width) < 1 && Math.abs(h - box.height) < 1
+      const from = initial && Math.abs(w - box.width) < 1 && Math.abs(h - box.height) < 1
         ? initial : fit(graph.points, w, h);
-      to = fit(points, w, h);
+      const to = target.mode === 'force' ? null : fit(points, w, h);
+      sample = proof.planar ? GraphMotion.planar(from, to, graph.edges, w, h)
+        : GraphMotion.obstruction(from, to, proof.paths);
     }
     resize();
 
-    function frame(mix, revealed, selection) {
+    // Keep a drag in drawing coordinates so that zoom doesn't change the forces.
+    function relax(v) {
+      const live = positions.map(([x, y], i) => [x + offsets[i][0], y + offsets[i][1]]);
+      const tick = GraphMotion.springs(live, graph.edges, w, h);
+      return () => {
+        live[v][0] = positions[v][0] + offsets[v][0];
+        live[v][1] = positions[v][1] + offsets[v][1];
+        tick(v);
+        for (let i = 0; i < live.length; i++) {
+          offsets[i][0] = live[i][0] - positions[i][0];
+          offsets[i][1] = live[i][1] - positions[i][1];
+        }
+      };
+    }
+
+    function frame(time, selection) {
+      sample(time, positions);
+      const mix = GraphMotion.smooth(time);
+      const bendAmount = GraphMotion.smooth(time / 4);
+      const tint = (a, b) => 'rgb(' + a.map((n, i) => Math.round(n + (b[i] - n) * mix)).join() + ')';
+      const branchFill = tint([255, 255, 255], [200, 48, 41]);
+      const branchInk = tint([81, 90, 98], [200, 48, 41]);
+      const context = tint([89, 99, 106], [160, 169, 176]);
+      const pending = tint([89, 99, 106], [205, 124, 118]);
       const { zoom, x, y } = camera;
       const selectedPath = proof.pathOf?.[selection] ?? -1;
       const crowded = graph.labels.length > 35;
       const normal = Math.min(w < 500 ? 13 : 17, (crowded ? 8 : 17) * Math.sqrt(zoom));
       nodes.forEach(({ node, disk, text }, v) => {
-        const [ax, ay] = from[v], [bx, by] = to[v];
+        const [ax, ay] = positions[v];
         const [ox, oy] = offsets[v];
         const p = coords[v];
-        p[0] = w / 2 + x + zoom * (ax + (bx - ax) * mix + ox);
-        p[1] = h / 2 + y + zoom * (ay + (by - ay) * mix + oy);
+        p[0] = w / 2 + x + zoom * (ax + ox);
+        p[1] = h / 2 + y + zoom * (ay + oy);
         node.setAttribute('transform', 'translate(' + p + ')');
-        const branch = branches.has(v) && mix > .5;
-        const via = !branch && core.has(v) && mix > .5;
-        const radius = branch ? (w < 500 ? 14 : 18) : via ? (w < 500 ? 9 : 12) : normal;
+        const branch = branches.has(v);
+        const via = !branch && core.has(v);
+        const size = branch ? (w < 500 ? 14 : 18) : via ? (w < 500 ? 9 : 12) : normal;
+        const radius = normal + (size - normal) * mix;
         disk.setAttribute('r', radius);
-        disk.setAttribute('fill', branch ? red : 'white');
-        disk.setAttribute('stroke', branch || via ? red : '#515a62');
+        disk.setAttribute('fill', branch ? branchFill : 'white');
+        disk.setAttribute('stroke', branch || via ? branchInk : '#515a62');
         text.setAttribute('font-size', Math.min(14, radius * Math.min(.95, 2.8 / text.textContent.length)));
-        text.setAttribute('fill', branch ? 'white' : via ? red : '#25282a');
+        text.setAttribute('fill', branch && mix > .63 ? 'white' : via ? branchInk : '#25282a');
       });
       for (const { id, a, b, path, curve, hit, wire, trace, step } of wires) {
         const [ax, ay] = coords[a], [bx, by] = coords[b];
-        const cx = (ax + bx) / 2 - (by - ay) * curve * mix;
-        const cy = (ay + by) / 2 + (bx - ax) * curve * mix;
+        const cx = (ax + bx) / 2 - (by - ay) * curve * bendAmount;
+        const cy = (ay + by) / 2 + (bx - ax) * curve * bendAmount;
         const d = 'M' + ax + ',' + ay + (curve ? ' Q' + cx + ',' + cy + ' ' : ' L') + bx + ',' + by;
         hit.setAttribute('d', d);
         wire.setAttribute('d', d);
         const focus = selection === id || (path >= 0 && path === selectedPath);
-        const extra = !proof.planar && path < 0 && mix > .5;
-        wire.setAttribute('stroke', focus ? '#0577ab' : extra ? '#a0a9b0' : '#59636a');
-        wire.setAttribute('stroke-width', focus ? 4 : extra || crowded ? 1.4 : 2);
+        const extra = !proof.planar && path < 0;
+        wire.setAttribute('stroke', focus ? '#0577ab' : extra ? context : trace ? pending : '#59636a');
+        wire.setAttribute('stroke-width', focus ? 4 : crowded ? 1.4 : extra ? 2 - .6 * mix : 2);
         if (trace) {
           trace.setAttribute('d', d);
-          const fraction = Math.max(0, Math.min(1, revealed - step));
+          const fraction = GraphMotion.smooth(time - 1 - step);
           trace.setAttribute('visibility', fraction && !focus ? 'visible' : 'hidden');
           trace.setAttribute('stroke-dashoffset', 1 - fraction);
         }
       }
     }
-    return { frame, resize, camera, offsets, coords };
+    return { frame, resize, camera, offsets, coords, relax };
   }
 
   return { scene, spread, mount };

@@ -1,9 +1,9 @@
 // Prefer a simple, symmetric drawing when this particular embedding permits it.
 // Otherwise let the canonical grid algorithm handle the component.
 (() => {
-  function longestFace(rotation, vertices) {
+  function longestFace(rotation, vertices, degree) {
     const seen = new Set();
-    let boundary = [];
+    let boundary = [], perimeter = 0;
     for (const start of vertices) {
       for (const next of rotation[start]) {
         let a = start, b = next;
@@ -13,7 +13,14 @@
           face.push(a);
           [a, b] = [b, rotation[b].at(rotation[b].indexOf(a) - 1)];
         }
-        if (face.length > boundary.length && new Set(face).size === face.length) boundary = face;
+        if (!face.length) continue;
+        // Prefer a long polygon, then the face with the most branches so
+        // they grow into the unbounded region. Remove out-and-back detours.
+        const walk = face.filter(v => degree.get(v)).filter((v, i, row) => v !== row.at(i - 1));
+        if (walk.length > boundary.length || (walk.length === boundary.length && face.length > perimeter)) {
+          boundary = walk;
+          perimeter = face.length;
+        }
       }
     }
     return boundary;
@@ -21,15 +28,18 @@
 
   // Fix the boundary and solve the barycentric equations by successive
   // averaging. This can collapse vertices outside the 3-connected case.
-  function barycenters(rotation, vertices, points) {
-    const face = longestFace(rotation, vertices);
+  function barycenters(rotation, vertices, face, points) {
     const n = face.length;
     if (n < 3) return false;
     const radius = 1 / Math.sin(Math.PI / n);
     face.forEach((v, i) => {
+      // If two cycles share a junction, the outer walk visits it twice.
+      // Let the junction settle between the cycles instead of pinning it.
+      if (face.indexOf(v) !== face.lastIndexOf(v)) return;
       const angle = -Math.PI / 2 + (n % 2 ? 0 : Math.PI / n) - 2 * Math.PI * i / n;
       points.set(v, [radius * Math.cos(angle), radius * Math.sin(angle)]);
     });
+    if (points.size < 3) return false;
     const inside = vertices.filter(v => !points.has(v));
     for (const v of inside) points.set(v, [0, 0]);
     for (let round = 0; round < 400; round++) {
@@ -51,6 +61,66 @@
       if (change < 1e-8) return true;
     }
     return false;
+  }
+
+  // Stop halfway to the nearest edge hit by this ray, so children inside a
+  // bounded face stay inside the face. Outside, use the usual edge length.
+  function branchLength(v, dx, dy, edges, points) {
+    const [x, y] = points.get(v);
+    let length = 2;
+    for (const [a, b] of edges) {
+      if (a === v || b === v || !points.has(a) || !points.has(b)) continue;
+      const [ax, ay] = points.get(a), [bx, by] = points.get(b);
+      const u = (ax - x) * dy - (ay - y) * dx;
+      const w = (bx - x) * dy - (by - y) * dx;
+      if (u * w > 0 || u === w) continue;
+      const t = u / (u - w);
+      const hit = (ax - x + t * (bx - ax)) * dx + (ay - y + t * (by - ay)) * dy;
+      if (hit > 0) length = Math.min(length, hit / 2);
+    }
+    return length;
+  }
+
+  function drawCore(rotation, vertices, edges, points) {
+    // Peel off branches first. Averaging a leaf would put it on its parent.
+    const degree = new Map(vertices.map(v => [v, rotation[v].length]));
+    const leaves = vertices.filter(v => degree.get(v) === 1);
+    for (const v of leaves) {
+      degree.set(v, 0);
+      const u = rotation[v].find(w => degree.get(w));
+      degree.set(u, degree.get(u) - 1);
+      if (degree.get(u) === 1) leaves.push(u);
+    }
+    const core = vertices.filter(v => degree.get(v));
+    const rows = [];
+    for (const v of core) rows[v] = rotation[v].filter(u => degree.get(u));
+    const face = longestFace(rotation, vertices, degree);
+    if (!barycenters(rows, core, face, points)) return false;
+    if (!leaves.length) return true;
+
+    // Each new branch belongs in the clockwise gap between its two already
+    // drawn neighbors. The Map iterator visits newly added children in turn.
+    for (const [v, [x, y]] of points) {
+      const row = rotation[v];
+      const start = row.findIndex(u => points.has(u));
+      const angle = u => Math.atan2(points.get(u)[1] - y, points.get(u)[0] - x);
+      let prev = start;
+      for (let i = start + 1; i <= start + row.length; i++) {
+        const u = row[i % row.length];
+        if (!points.has(u)) continue;
+        const from = angle(row[prev % row.length]);
+        let arc = angle(u) - from;
+        if (arc <= 0) arc += 2 * Math.PI;
+        for (let j = prev + 1; j < i; j++) {
+          const theta = from + arc * (j - prev) / (i - prev);
+          const dx = Math.cos(theta), dy = Math.sin(theta);
+          const length = branchLength(v, dx, dy, edges, points);
+          points.set(row[j % row.length], [x + length * dx, y + length * dy]);
+        }
+        prev = i;
+      }
+    }
+    return true;
   }
 
   function tree(rotation, vertices, points) {
@@ -85,10 +155,7 @@
     }
     if (edges.length === vertices.length - 1) {
       tree(rotation, vertices, points);
-    } else {
-      if (vertices.some(v => rotation[v].length < 2)) return null;
-      if (!barycenters(rotation, vertices, points)) return null;
-    }
+    } else if (!drawCore(rotation, vertices, edges, points)) return null;
 
     let spacing = 2;
     for (const v of vertices) {
