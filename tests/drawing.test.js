@@ -90,7 +90,7 @@ test('the 6 by 10 grid is rectangular regardless of vertex labels', () => {
 });
 
 test('repairing the demo separates crowded vertices and leaves the comparison intact', () => {
-  require('../browser/examples.js');
+  require('./fixtures.js');
   const { labels, edges } = examples['Hidden K₃,₃'];
   const rotation = Planarity.embedding(labels.length, edges.slice(1));
   verifyDrawing(rotation);

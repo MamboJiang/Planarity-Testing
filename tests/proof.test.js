@@ -1,9 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-for (const name of ['planarity', 'balanced', 'drawing', 'input', 'examples', 'proof', 'graph']) {
+for (const name of ['planarity', 'balanced', 'drawing', 'input', 'proof', 'obstruction', 'graph']) {
   require('../browser/' + name + '.js');
 }
+
+require('./fixtures.js');
 
 function checkWitness(graph, proof) {
   const edges = proof.witness.map(i => graph.edges[i]);
@@ -27,23 +29,24 @@ function checkWitness(graph, proof) {
     }
   }
   assert.deepEqual(used, new Set(proof.witness));
-  const reduced = GraphView.scene(graph, proof, 'simple');
-  assert.equal(reduced.edges.length, proof.type === 'K₅' ? 10 : 9);
-  for (const { a, b, path } of reduced.edges) {
-    assert.ok(proof.left.includes(a));
-    assert.ok((proof.right.length ? proof.right : proof.left).includes(b));
-    assert.equal(a, proof.paths[path].vertices[0]);
-    assert.equal(b, proof.paths[path].vertices.at(-1));
-    assert.ok(reduced.points[a] && reduced.points[b]);
+  const redrawn = GraphView.scene(graph, proof, 'redraw');
+  assert.equal(redrawn.points.length, graph.labels.length);
+  assert.deepEqual(redrawn.edges.map(({ a, b }) => [a, b]), graph.edges);
+  assert.deepEqual(redrawn.edges.map(({ path }) => path), proof.pathOf);
+  assert.equal(proof.paths.length, proof.type === 'K₅' ? 10 : 9);
+  for (const { vertices } of proof.paths) {
+    assert.ok(proof.left.includes(vertices[0]));
+    assert.ok((proof.right.length ? proof.right : proof.left).includes(vertices.at(-1)));
   }
 }
 
-test('the first demo identifies one exact path in the full graph and the reduction', () => {
+test('redrawing keeps all 19 edges and the exact subdivided path', () => {
   const graph = examples['Hidden K₃,₃'];
   const proof = analyzeGraph(graph);
   checkWitness(graph, proof);
   assert.deepEqual(proof.paths[0].vertices.map(v => graph.labels[v]), ['A', 'G', 'H', 'F']);
-  assert.equal(GraphView.scene(graph, proof, 'isolate').edges.length, 12);
+  assert.equal(proof.witness.length, 12);
+  assert.equal(GraphView.scene(graph, proof, 'redraw').edges.length, 19);
   for (const id of proof.paths[0].edges) {
     assert.ok(analyzeGraph({ ...graph, edges: graph.edges.filter((_, i) => i !== id) }).planar);
   }

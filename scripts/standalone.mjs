@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const read = file => readFileSync(new URL('../browser/' + file, import.meta.url), 'utf8');
 const template = read('index.html');
 const page = template
-  .replace('<link rel="stylesheet" href="style.css">', () => '<style>\n' + read('style.css') + '</style>')
+  .replace(/<link rel="stylesheet" href="(.+?\.css)">/g, (_, file) => '<style>\n' + read(file) + '</style>')
   .replace(/  <script defer src="(.+?\.js)"><\/script>\n/g, '')
   .replace('</body>', () => {
     const scripts = [...template.matchAll(/<script defer src="(.+?\.js)"><\/script>/g)];

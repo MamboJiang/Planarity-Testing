@@ -47,3 +47,9 @@ test('repository format fixtures', () => {
     labels: ['0', '1'], edges: [[0, 1]]
   });
 });
+
+test('editor exports keep isolated vertices and original positions', () => {
+  assert.deepEqual(parseGraph('A B\n@vertex C'), { labels: ['A', 'B', 'C'], edges: [[0, 1]] });
+  const graph = parseGraph('{"nodes":[{"id":"a","x":0,"y":1},{"id":"b","x":2,"y":3}],"links":[]}');
+  assert.deepEqual(graph.points, [[0, 1], [2, 3]]);
+});

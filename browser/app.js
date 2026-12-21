@@ -1,251 +1,306 @@
 (() => {
   const $ = id => document.getElementById(id);
   const svg = $('graph');
-  const small = $('small');
+  const source = $('source');
   const history = [];
-  let graph, proof, name, views, mode, view, mini, active, edgeIndex, timer, drag;
-  const labels = {
-    full: 'Full graph', isolate: 'Conflict only', simple: 'Simplified',
-    planar: 'Planar drawing', input: 'Input drawing', compare: 'Triangulated layout',
+  let graph, editor, proof, drawing, steps, selected, current, total, animation, originalScreen;
+  let listed = '', dirty = false, comparing = false;
+  const empty = () => ({ labels: [], edges: [], points: [] });
+
+  function asJSON() {
+    return JSON.stringify({
+      nodes: graph.labels.map((id, i) => ({ id, x: graph.points[i][0], y: graph.points[i][1] })),
+      links: graph.edges.map(([a, b]) => ({ source: graph.labels[a], target: graph.labels[b] })),
+    }, null, 2);
+  }
+
+  function updateSource() {
+    const { labels, edges } = graph;
+    const canList = labels.every(id => /^[\p{L}\p{N}_.+-]+$/u.test(id) && !/^(?:di)?graph$/i.test(id));
+    const incident = new Set(edges.flat());
+    // The @vertex directive keeps isolates when round-tripping an edge list.
+    listed = canList ? edges.map(([a, b]) => labels[a] + ' ' + labels[b])
+      .concat(labels.filter((_, v) => !incident.has(v)).map(id => '@vertex ' + id)).join('\n') : asJSON();
+    $('source-name').textContent = canList ? 'Edge list' : 'Graph data';
+    $('download').querySelector('[value=txt]').disabled = !canList;
+    if (!dirty) source.value = listed;
+    source.oninput();
+  }
+
+  source.oninput = () => {
+    dirty = source.value !== listed;
+    $('load').disabled = !source.value.trim();
+    $('revert').disabled = !dirty;
+    $('error').textContent = '';
+    $('lines').textContent = source.value.split('\n').map((_, i) => i + 1).join('\n');
+    $('lines').scrollTop = source.scrollTop;
+    const blank = !graph.labels.length;
+    $('export').disabled = blank;
+    $('test').disabled = blank;
+    if (!proof) $('play').disabled = $('next').disabled = blank;
   };
-  const layouts = {
-    cycle: ['Regular polygon', 'Follow the cycle in edge order and space the vertices evenly around a circle. No diagonals are needed.'],
-    path: ['Straight path', 'Starting at an endpoint, follow the path and put each vertex one step farther along the line.'],
-    grid: ['Rectangular grid', 'Distances from the corners recover the rows and columns. Every cell is a square.'],
-    balanced: ['Balanced layout', 'A tree spreads out in levels. For other graphs, the outer face forms a regular polygon and interior vertices balance between their neighbors.'],
-    canonical: ['Planar layout', 'Temporary diagonals guide placement. Only the original edges are drawn. Small graphs get an extra spacing pass.'],
-    isolate: ['Isolated vertex', 'This vertex has no incident edges.'],
-    mixed: ['Separate components', 'Each connected component gets its own layout. The components sit in separate regions of the drawing.'],
-  };
+  source.onscroll = () => { $('lines').scrollTop = source.scrollTop; };
+  $('revert').onclick = () => { source.value = listed; source.oninput(); };
 
   function stop() {
-    clearInterval(timer);
-    timer = null;
-    $('play').title = 'Play paths';
-    $('play').setAttribute('aria-label', 'Play paths');
+    cancelAnimationFrame(animation);
+    animation = 0;
+    $('play-label').textContent = 'Run';
     $('play-icon').setAttribute('d', 'M6 4v16l13-8Z');
   }
 
-  // This measurement describes only the current straight-line drawing.
-  // A contact at a non-incident vertex also makes a drawing ambiguous.
-  function measure() {
-    const { points, edges } = view;
-    const many = edges.length > 700 || points.length > 700;
-    let count = 0, contact = false;
+  function edit(data, filename = '') {
+    stop();
+    proof = drawing = null;
+    svg.replaceChildren();
+    history.length = 0;
+    $('analysis').hidden = $('timeline').hidden = $('explanation').hidden = true;
+    $('jump').hidden = $('selection').hidden = $('undo').hidden = true;
+    $('test').hidden = $('editor').hidden = false;
+    $('prev').disabled = $('reset').disabled = true;
+    $('next').disabled = $('play').disabled = false;
+    if (data) {
+      editor?.destroy();
+      graph = data;
+      graph.points ??= GraphView.spread(graph);
+      dirty = false;
+      $('filename').textContent = filename;
+      editor = createGraphEditor(graph, data => {
+        graph = data;
+        updateSource();
+      });
+      updateSource();
+    }
+  }
+
+  function load(text, filename) {
+    try {
+      edit(parseGraph(text), filename);
+    } catch (error) {
+      $('error').textContent = error.message;
+    }
+  }
+  $('new').onclick = () => edit(empty());
+  $('load').onclick = () => load(source.value, '');
+  $('import').onclick = () => { stop(); $('file').click(); };
+  $('file').onchange = async () => {
+    const file = $('file').files[0];
+    if (!file) return;
+    $('file').value = '';
+    load(await file.text(), file.name);
+  };
+  $('edit').onclick = () => {
+    if (history.length) edit(graph, $('filename').textContent);
+    else edit();
+  };
+
+  function countCrossings() {
+    const points = drawing.coords;
+    const edges = graph.edges;
+    if (edges.length > 700 || points.length > 700) return 'Crossing count paused';
     function turn(a, b, c) {
       const area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
-      return Math.abs(area) < 1e-8 ? 0 : Math.sign(area);
+      return Math.abs(area) < 1e-7 ? 0 : Math.sign(area);
     }
-    for (let i = 0; !many && i < edges.length; i++) {
-      const a = points[edges[i].a], b = points[edges[i].b];
+    let count = 0;
+    for (let i = 0; i < edges.length; i++) {
+      const [a, b] = edges[i].map(v => points[v]);
       for (const p of points) {
         if (p === a || p === b || turn(a, b, p)) continue;
-        if (p.every((x, axis) => (x - a[axis]) * (x - b[axis]) <= 0)) contact = true;
+        if (p.every((x, axis) => (x - a[axis]) * (x - b[axis]) <= 0)) return 'Vertex on an edge';
       }
       for (let j = 0; j < i; j++) {
-        const c = points[edges[j].a], d = points[edges[j].b];
+        const [c, d] = edges[j].map(v => points[v]);
         if (turn(a, b, c) * turn(a, b, d) < 0 && turn(c, d, a) * turn(c, d, b) < 0) count++;
       }
     }
-    const value = many ? '—' : contact ? '!' : String(count);
-    const caption = many ? 'count paused' : contact ? 'vertex on edge' : count === 1 ? 'crossing' : 'crossing pairs';
-    const color = contact || count ? '#ffae70' : '#67e2c6';
-    small.setAttribute('aria-label', value + ' ' + caption + ' in this drawing');
-    small.setAttribute('viewBox', '0 0 280 175');
-    small.innerHTML = '<g text-anchor="middle" fill="' + color + '">' +
-      '<circle cx="140" cy="88" r="77" fill="none" stroke="currentColor" stroke-opacity=".13"/>' +
-      '<circle cx="140" cy="88" r="70" fill="none" stroke="' + color + '" stroke-width="2" stroke-dasharray="2 6"/>' +
-      '<text x="140" y="95" font-size="48" font-weight="550">' + value + '</text>' +
-      '<text x="140" y="119" font-size="14" fill="#c1c6d6">' + caption + '</text></g>';
-    $('summary').textContent = many ? 'The live crossing count is available for drawings with up to 700 vertices and 700 edges.' :
-      contact ? 'Move the overlapping vertex or reset the drawing to see a reliable count.' :
-      count ? 'These crossings depend on where the vertices sit. The same connections admit a crossing-free drawing.' :
-      'No edges cross in this drawing. Drag a vertex to see how the drawing can change while the graph stays planar.';
+    return count + (count === 1 ? ' crossing' : ' crossings');
   }
 
   function paint() {
-    if (proof.planar) measure();
-    else GraphView.draw(small, mini, graph, proof, active, true);
-    GraphView.draw(svg, view, graph, proof, active);
-  }
-
-  function chooseEdge(i) {
-    edgeIndex = i;
-    const vs = proof.paths[active].vertices;
-    $('test-label').textContent = 'Test without ' + graph.labels[vs[i]] + '–' + graph.labels[vs[i + 1]];
-    $('route').querySelectorAll('button').forEach((b, j) => b.setAttribute('aria-pressed', j === i));
-  }
-
-  function trace(index) {
-    active = (index + proof.paths.length) % proof.paths.length;
-    const path = proof.paths[active];
-    $('counter').textContent = (active + 1) + ' / ' + proof.paths.length;
-    const route = $('route');
-    route.replaceChildren();
-    path.vertices.forEach((v, i) => {
-      if (i) {
-        const link = document.createElement('button');
-        const pair = graph.labels[path.vertices[i - 1]] + '–' + graph.labels[v];
-        link.title = 'Choose edge ' + pair;
-        link.setAttribute('aria-label', link.title);
-        link.onclick = () => { stop(); chooseEdge(i - 1); };
-        route.append(link);
-      }
-      const node = document.createElement('span');
-      node.textContent = graph.labels[v];
-      node.className = 'vertex ' + (proof.left.includes(v) ? 'left' : proof.right.includes(v) ? 'right' : '');
-      route.append(node);
-    });
-    route.scrollLeft = 0;
-    chooseEdge(0);
-    const text = path.vertices.map(v => graph.labels[v]).join(' – ');
-    small.setAttribute('aria-label', proof.type + '. Highlighted path in the input graph ' + text);
-    $('announce').textContent = 'Path ' + (active + 1) + ' of ' + proof.paths.length + '. ' + text;
-    paint();
-  }
-
-  function show(next, animate = false) {
-    const previous = view;
-    const changing = mode !== next;
-    mode = next;
-    view = GraphView.scene(graph, proof, mode);
-    for (const button of $('views').children) button.setAttribute('aria-pressed', button.dataset.mode === mode);
-    const key = $('legend');
-    const entries = [];
+    const mix = (1 - Math.cos(Math.PI * Math.min(current, 1))) / 2;
+    drawing.frame(mix, current - 1, selected);
+    $('progress').value = current;
+    $('prev').disabled = current === 0;
+    $('jump').hidden = current === total;
+    $('jump').textContent = proof.planar ? 'Redraw' : 'Show ' + proof.type;
+    $('next').disabled = current === total;
+    $('counter').textContent = 'Step ' + Math.ceil(current) + ' / ' + total;
     if (proof.planar) {
-      const layout = proof.layouts.length === 1 ? proof.layouts[0] : 'mixed';
-      const [title, description] = layouts[mode === 'compare' ? 'canonical' : layout];
-      $('layout-title').textContent = mode === 'input' ? 'Input drawing' : title;
-      $('layout-copy').textContent = description;
-      if (mode === 'compare') {
-        $('layout-title').textContent = 'Triangulated layout';
-        $('layout-copy').textContent = 'Temporary diagonals guide vertex placement. The drawing keeps the original edges so you can compare their lengths and spacing.';
-      } else if (mode === 'input') {
-        $('layout-copy').textContent = 'This view uses the supplied positions or input order. Switch to the planar drawing to untangle the edges.';
-      }
-      $('toggle-layout').textContent = mode === 'planar'
-        ? (views.includes('compare') ? 'Compare with triangulation' : 'Show input drawing') : 'Show planar drawing';
-      entries.push(['left', $('layout-title').textContent]);
+      $('stage').textContent = (current === 0 ? 'Input' : current === 1 ? 'Planar drawing' : 'Redrawing') + ' · ' + countCrossings();
     } else {
-      const bipartite = proof.right.length > 0;
-      entries.push(['left', bipartite ? 'Set 1' : 'Branch vertex']);
-      if (bipartite) entries.push(['right', 'Set 2']);
-      if (mode !== 'simple' && proof.paths[0].edges.length > 1) entries.push(['via', 'Intermediate']);
-      entries.push(['hot', 'Selected path']);
-      if (mode === 'full' && proof.witness.length < graph.edges.length) entries.push(['other', 'Outside conflict']);
+      const edge = steps[Math.ceil(current) - 2];
+      $('stage').textContent = current === 0 ? 'Input drawing' : current < 1 ? 'Moving the vertices' :
+        current === 1 ? 'Branch vertices in position' : current === total
+          ? proof.type + ' · ' + steps.length + ' original edges in red'
+          : 'Tracing ' + edge.map(v => graph.labels[v]).join(' – ');
     }
-    key.replaceChildren();
-    for (const [style, text] of entries) {
-      const item = document.createElement('span'), dot = document.createElement('i');
-      dot.className = style;
-      item.append(dot, text);
-      key.append(item);
-    }
-    svg.setAttribute('aria-label', labels[mode] + ', ' + view.vertices.length + ' vertices and ' + view.edges.length + ' edges');
-    paint();
-    if (animate && changing) GraphView.transition(svg, previous, view, proof);
   }
 
-  function load(data, title, action = 'new') {
-    const analysis = analyzeGraph(data);
+  function analyze(inputScreen) {
+    const result = analyzeGraph(graph);
+    originalScreen = inputScreen;
     stop();
-    if (action === 'new') history.length = 0;
-    if (action === 'remove') history.push({ graph, name, active, mode, edgeIndex });
-    name = title;
-    graph = data;
-    proof = analysis;
-    active = 0;
-    $('error').hidden = true;
-    $('example').value = data === examples[title] ? title : '';
-    $('current').textContent = title;
-    $('counts').textContent = graph.labels.length + (graph.labels.length === 1 ? ' vertex' : ' vertices') +
-      '  ·  ' + graph.edges.length + (graph.edges.length === 1 ? ' edge' : ' edges');
+    proof = result;
+    selected = null;
+    $('editor').hidden = $('test').hidden = $('selection').hidden = true;
+    $('analysis').hidden = $('jump').hidden = $('timeline').hidden = $('explanation').hidden = false;
+    $('reset').disabled = $('play').disabled = false;
     $('undo').hidden = !history.length;
-    $('verdict').textContent = proof.planar ? 'Planar' : 'Non-planar';
-    $('verdict').className = proof.planar ? 'planar' : '';
-    $('trace').hidden = proof.planar;
-    $('layout').hidden = !proof.planar;
-    $('eyebrow').textContent = proof.planar ? 'Planarity test' : history.length ? 'Another conflict remains' : 'Conflict found';
-    $('proof-title').textContent = proof.planar ? 'A planar graph' : proof.type + ' obstruction';
-    small.removeAttribute('viewBox');
-    if (proof.planar) {
+    $('counts').textContent = graph.labels.length + (graph.labels.length === 1 ? ' vertex · ' : ' vertices · ') +
+      graph.edges.length + (graph.edges.length === 1 ? ' edge' : ' edges');
+    const { planar, type } = proof;
+    $('verdict').textContent = planar ? 'Planar' : 'Non-planar · ' + type;
+    $('verdict').className = planar ? 'planar' : '';
+    comparing = false;
+    $('compare').hidden = !planar || !proof.layouts.some(mode => ['cycle', 'grid', 'balanced'].includes(mode)) || graph.labels.length < 4;
+    $('compare').textContent = 'Compare with triangulation';
+    $('reason').hidden = false;
+    if (planar) {
       const layout = proof.layouts.length === 1 ? proof.layouts[0] : 'mixed';
-      const compare = !graph.points && ['cycle', 'grid', 'balanced'].includes(layout) && graph.labels.length > 3;
-      views = [ 'planar', compare ? 'compare' : 'input' ];
-      $('reason').textContent = 'The graph admits a crossing-free drawing. The count below tracks the current layout.';
-      $('hint').textContent = 'Drag a vertex to move it. Reset restores the drawing.';
+      $('proof-title').textContent = 'Planar drawing';
+      $('reason').textContent = ({
+        cycle: 'The vertices follow the cycle in order around a regular polygon. No triangulation is needed.',
+        path: 'The path is laid out in order from one endpoint to the other.',
+        grid: 'The vertices follow the rows and columns of the grid.',
+        mixed: 'Connected components are drawn separately.',
+        isolate: 'The vertex has no incident edges.',
+        balanced: 'The layout spaces vertices according to the shape of the graph.',
+        canonical: 'Temporary diagonals guide the layout. The drawing keeps only the input edges.',
+      })[layout];
+      $('summary').textContent = 'Moving a vertex can change the crossings in the drawing without changing planarity.';
     } else {
-      const bipartite = proof.right.length > 0;
-      views = ['full', 'isolate', 'simple'];
-      const count = proof.witness.length + ' of ' + graph.edges.length + ' edges form ' + proof.paths.length + ' paths';
-      $('reason').textContent = count + (bipartite ? ', one per purple–green pair.' : ', one for every pair of vertices shown.') +
-        ' The paths only meet at their ends.';
-      $('summary').textContent = bipartite
-        ? 'K₃,₃ has 9 edges. A planar bipartite graph on 6 vertices can have at most 8.'
-        : 'K₅ has 10 edges. A simple planar graph on 5 vertices can have at most 9.';
-      $('hint').textContent = 'Select a solid edge to trace its path. Drag vertices to rearrange.';
-      mini = GraphView.scene(graph, proof, 'simple');
+      $('proof-title').textContent = type + (proof.witness.length > proof.paths.length ? ' subdivision' : ' subgraph');
+      $('reason').textContent = proof.witness.length + ' of ' + graph.edges.length + ' edges form ' + proof.paths.length +
+        ' paths. Small red rings mark intermediate vertices. The paths only meet at their ends.';
+      $('summary').textContent = proof.right.length
+        ? 'Each of three vertices connects to all three opposite vertices. K₃,₃ has 9 edges, exceeding the planar bipartite limit of 8 for six vertices.'
+        : 'Every pair of the five vertices is connected. K₅ has 10 edges, exceeding the simple planar limit of 9 for five vertices.';
     }
-    $('views').replaceChildren();
-    for (const key of views) {
-      const button = document.createElement('button');
-      button.textContent = labels[key];
-      button.dataset.mode = key;
-      button.onclick = () => show(key, true);
-      $('views').append(button);
-    }
-    show(views[0]);
-    if (!proof.planar) trace(0);
-    $('announce').textContent = title + '. ' + $('verdict').textContent + '. ' + $('proof-title').textContent;
+    steps = (proof.paths || []).flatMap(({ vertices }) => vertices.slice(1).map((v, i) => [vertices[i], v]));
+    total = 1 + steps.length;
+    current = 0;
+    $('progress').max = total;
+    const target = GraphView.scene(graph, proof, planar ? 'planar' : 'redraw');
+    drawing = GraphView.mount(svg, graph, proof, target, inputScreen);
+    paint();
   }
 
-  $('example').append(new Option('Choose an example', ''));
-  $('example').options[0].disabled = true;
-  for (const title of Object.keys(examples)) $('example').append(new Option(title, title));
-  $('example').onchange = e => load(examples[e.target.value], e.target.value);
-  $('toggle-layout').onclick = () => show(mode === 'planar' ? views[1] : 'planar', true);
-  $('reset').onclick = () => show(mode);
-  $('fit').onclick = () => { delete view.camera; paint(); };
+  function start() {
+    if (!proof) analyze(editor.screenPoints());
+    stop();
+    selected = null;
+    $('selection').hidden = true;
+  }
+
+  // Step 1 moves the entire drawing. The following steps trace one original
+  // edge at a time, in order along the actual paths in the obstruction.
+  function animate(end, direct = false) {
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const begin = current;
+    const startTime = performance.now();
+    const duration = 1100;
+    $('play-label').textContent = 'Pause';
+    $('play-icon').setAttribute('d', 'M5 4h5v16H5ZM14 4h5v16h-5Z');
+    let last = startTime;
+    function frame(time) {
+      const direction = end > begin ? 1 : -1;
+      const speed = current < 1 || (current === 1 && direction < 0) ? 1450 : 540;
+      if (direct) {
+        const progress = Math.min(1, (time - startTime) / duration);
+        current = progress === 1 ? end : begin < 1 ? begin + (1 - begin) * progress : begin + (end - begin) * progress;
+      }
+      else current += direction * (time - last) / speed;
+      if (reduced || direction * (current - end) >= 0) current = end;
+      last = time;
+      paint();
+      if (current === end) stop();
+      else animation = requestAnimationFrame(frame);
+    }
+    animation = requestAnimationFrame(frame);
+  }
+
+  $('compare').onclick = () => {
+    start();
+    comparing = !comparing;
+    const target = GraphView.scene(graph, proof, comparing ? 'compare' : 'planar');
+    const before = svg.getBoundingClientRect();
+    const screen = drawing.coords.map(([x, y]) => [x + before.left, y + before.top]);
+    drawing = GraphView.mount(svg, graph, proof, target, screen);
+    current = 0;
+    $('compare').textContent = comparing ? 'Return to planar layout' : 'Compare with triangulation';
+    $('proof-title').textContent = comparing ? 'Triangulated layout' : 'Planar drawing';
+    $('reason').hidden = comparing;
+    $('summary').textContent = comparing
+      ? 'Temporary diagonals guide vertex placement. The drawing keeps the original edges.'
+      : 'Moving a vertex can change the crossings in the drawing without changing planarity.';
+    animate(total, true);
+  };
+  $('test').onclick = $('jump').onclick = () => { start(); animate(total, true); };
+  $('play').onclick = () => {
+    if (animation) return stop();
+    start();
+    if (current === total) reset();
+    animate(total);
+  };
+  $('next').onclick = () => { start(); animate(Math.min(total, Math.floor(current) + 1)); };
+  $('prev').onclick = () => { start(); animate(Math.max(0, Math.ceil(current) - 1)); };
+  function reset() {
+    start();
+    if (proof.planar) analyze(originalScreen);
+    current = 0;
+    for (const p of drawing.offsets) p.fill(0);
+    $('fit').click();
+  }
+  $('reset').onclick = reset;
+  $('progress').oninput = () => { start(); current = Number($('progress').value); paint(); };
+  $('fit').onclick = () => { Object.assign(drawing.camera, { x: 0, y: 0, zoom: 1 }); paint(); };
   for (const [id, factor] of [['plus', 1.25], ['minus', .8]]) {
     $(id).onclick = () => {
-      view.camera.zoom = Math.max(.4, Math.min(20, view.camera.zoom * factor));
+      drawing.camera.zoom = Math.max(.25, Math.min(20, drawing.camera.zoom * factor));
       paint();
     };
   }
-  $('prev').onclick = () => { stop(); trace(active - 1); };
-  $('next').onclick = () => { stop(); trace(active + 1); };
-  $('play').onclick = () => {
-    if (timer) return stop();
-    $('play').title = 'Pause paths';
-    $('play').setAttribute('aria-label', 'Pause paths');
-    $('play-icon').setAttribute('d', 'M6 5h4v14H6ZM15 5h4v14h-4Z');
-    timer = setInterval(() => trace(active + 1), 1800);
+  svg.onclick = e => {
+    const hit = e.target.closest('.pick');
+    if (!hit) return;
+    stop();
+    selected = Number(hit.parentElement.dataset.edge);
+    const path = proof.paths?.[proof.pathOf[selected]];
+    const pair = graph.edges[selected].map(v => graph.labels[v]).join('–');
+    $('route').textContent = path ? path.vertices.map(v => graph.labels[v]).join(' – ') : pair;
+    $('remove').textContent = 'Test without ' + pair;
+    $('selection').hidden = false;
+    paint();
   };
-  for (const target of [svg, small]) {
-    target.onclick = e => {
-      const hit = e.target.closest('.pick');
-      if (!hit) return;
-      stop();
-      const { path, edge } = hit.parentElement.dataset;
-      trace(Number(path));
-      if (edge !== undefined) chooseEdge(proof.paths[active].edges.indexOf(Number(edge)));
-    };
-  }
+  $('deselect').onclick = () => { selected = null; $('selection').hidden = true; paint(); };
   $('remove').onclick = () => {
-    const id = proof.paths[active].edges[edgeIndex];
-    const edges = graph.edges.filter((_, i) => i !== id);
-    const vs = proof.paths[active].vertices;
-    const pair = graph.labels[vs[edgeIndex]] + '–' + graph.labels[vs[edgeIndex + 1]];
-    load({ ...graph, edges }, 'Removed ' + pair, 'remove');
+    history.push(graph);
+    graph = { ...graph, edges: graph.edges.filter((_, i) => i !== selected) };
+    updateSource();
+    analyze();
+    animate(total, true);
   };
   $('undo').onclick = () => {
-    const prev = history.pop();
-    load(prev.graph, prev.name, 'undo');
-    show(prev.mode);
-    trace(prev.active);
-    chooseEdge(prev.edgeIndex);
+    graph = history.pop();
+    updateSource();
+    analyze();
+    current = total;
+    paint();
   };
 
+  let drag;
+  function move(v, dx, dy) {
+    if (v === null) {
+      drawing.camera.x += dx;
+      drawing.camera.y += dy;
+    } else {
+      const offset = drawing.offsets[v], [x, y] = drawing.coords[v];
+      offset[0] += (Math.max(16, Math.min(svg.clientWidth - 16, x + dx)) - x) / drawing.camera.zoom;
+      offset[1] += (Math.max(16, Math.min(svg.clientHeight - 16, y + dy)) - y) / drawing.camera.zoom;
+    }
+    paint();
+  }
   svg.onpointerdown = e => {
     if (e.button !== 0 || !e.isPrimary || e.target.closest('.pick')) return;
     stop();
@@ -255,80 +310,51 @@
   };
   svg.onpointermove = e => {
     if (!drag || !svg.hasPointerCapture(e.pointerId)) return;
-    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-    if (drag.v !== null) {
-      view.move(drag.v, dx, dy);
-      if (proof.planar) measure();
-    } else {
-      view.camera.x -= dx / view.scale;
-      view.camera.y -= dy / view.scale;
-      GraphView.draw(svg, view, graph, proof, active);
-    }
+    move(drag.v, e.clientX - drag.x, e.clientY - drag.y);
     drag.x = e.clientX;
     drag.y = e.clientY;
   };
-  svg.onlostpointercapture = () => {
-    if (drag && drag.v !== null) $('announce').textContent = 'Moved vertex ' + graph.labels[drag.v];
-    drag = null;
-  };
+  svg.onlostpointercapture = () => { drag = null; };
   svg.onkeydown = e => {
     const key = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] }[e.key];
     if (!key || !e.target.matches('.node')) return;
     e.preventDefault();
     stop();
-    const v = Number(e.target.dataset.vertex);
-    view.move(v, ...key);
-    if (proof.planar) measure();
-    $('announce').textContent = 'Moved vertex ' + graph.labels[v] + ' ' + e.key.slice(5).toLowerCase();
+    move(Number(e.target.dataset.vertex), ...key);
   };
 
-  $('guide').onclick = () => { stop(); $('help').showModal(); };
-  $('import').onclick = () => { stop(); $('file').click(); };
-  $('file').onchange = async () => {
-    const file = $('file').files[0];
-    if (!file) return;
-    $('file').value = '';
-    try {
-      load(parseGraph(await file.text()), file.name);
-    } catch (error) {
-      $('error').textContent = file.name + ' — ' + error.message;
-      $('error').hidden = false;
-    }
-  };
-  $('edit').onclick = () => {
+  $('export').onclick = () => {
     stop();
-    const { labels, edges } = graph;
-    const simple = labels.every(s => /^[\p{L}\p{N}_.+-]+$/u.test(s)) && new Set(edges.flat()).size === labels.length;
-    $('source').value = simple ? edges.map(e => e.map(v => labels[v]).join(' ')).join('\n')
-      : JSON.stringify({ nodes: labels, edges: edges.map(([a, b]) => ({ source: labels[a], target: labels[b] })) }, null, 2);
-    $('edit-error').textContent = '';
-    $('editor').showModal();
+    $('download').returnValue = '';
+    $('download').showModal();
   };
-  $('clear').onclick = () => { $('source').value = ''; $('source').focus(); };
-  $('cancel').onclick = () => $('editor').close();
-  $('edit-form').onsubmit = e => {
-    e.preventDefault();
-    try {
-      load(parseGraph($('source').value), 'Custom graph');
-      $('editor').close();
-    } catch (error) {
-      $('edit-error').textContent = error.message;
+  $('download').onclose = () => {
+    const type = $('download').returnValue;
+    if (!type || type === 'cancel') return;
+    let data = type === 'json' ? asJSON() : listed;
+    if (type === 'svg') {
+      const original = proof ? svg : $('editor').querySelector('svg');
+      const copy = original.cloneNode(true);
+      copy.setAttribute('width', original.clientWidth);
+      copy.setAttribute('height', original.clientHeight);
+      const elements = original.querySelectorAll('path,line,text,circle');
+      copy.querySelectorAll('path,line,text,circle').forEach((el, i) => {
+        const style = getComputedStyle(elements[i]);
+        for (const key of ['stroke', 'stroke-width', 'fill', 'font-family', 'font-weight', 'vector-effect']) {
+          el.setAttribute(key, style.getPropertyValue(key));
+        }
+      });
+      copy.querySelectorAll('.pick,.ed-hit,.ed-preview').forEach(el => el.remove());
+      data = new XMLSerializer().serializeToString(copy);
     }
-  };
-  $('save').onclick = () => {
-    const copy = svg.cloneNode(true);
-    copy.setAttribute('width', svg.clientWidth);
-    copy.setAttribute('height', svg.clientHeight);
-    copy.setAttribute('style', 'background:#141720');
-    copy.querySelectorAll('.pick').forEach(line => line.remove());
     const link = document.createElement('a');
-    link.download = 'planarity-' + mode + '.svg';
-    link.href = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(copy)], { type: 'image/svg+xml' }));
+    link.download = 'graph.' + type;
+    link.href = URL.createObjectURL(new Blob([data], { type: type === 'svg' ? 'image/svg+xml' : 'text/plain' }));
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   };
-
-  const title = Object.keys(examples)[0];
-  load(examples[title], title);
-  new ResizeObserver(paint).observe($('viewport'));
+  new ResizeObserver(() => {
+    if (drawing && svg.clientWidth) { drawing.resize(); paint(); }
+  }).observe(svg);
+  edit(empty());
 })();

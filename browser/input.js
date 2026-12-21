@@ -8,6 +8,7 @@
     if (!text) fail('The graph file is empty.');
 
     const labels = [], edges = [], ids = new Map(), seen = new Set();
+    let points;
     function node(id) {
       if ((typeof id !== 'string' && typeof id !== 'number') || String(id) === '') fail('Invalid vertex ID.');
       const key = String(id);
@@ -33,6 +34,10 @@
       const links = data && (data.links ?? data.edges);
       if (!Array.isArray(data?.nodes) || !Array.isArray(links)) fail('JSON requires nodes and links or edges arrays.');
       for (const n of data.nodes) node(n && typeof n === 'object' ? n.id : n);
+      if (data.nodes.length === labels.length && data.nodes.every(n =>
+        Number.isFinite(n?.x) && Number.isFinite(n?.y))) {
+        points = data.nodes.map(n => [n.x, n.y]);
+      }
       for (const e of links) {
         if (!e || e.source == null || e.target == null) fail('Each JSON edge needs source and target.');
         if (!ids.has(String(e.source)) || !ids.has(String(e.target))) fail('JSON edge references an unknown vertex.');
@@ -122,12 +127,16 @@
         }
       } else {
         for (const row of rows) {
+          if (row.length === 2 && row[0] === '@vertex') {
+            node(row[1]);
+            continue;
+          }
           if (row.length !== 2 || row.some(v => !/^[\p{L}\p{N}_.+-]+$/u.test(v))) fail('Expected two vertex IDs per line or a square binary adjacency matrix.');
           edge(row[0], row[1]);
         }
       }
     }
     if (!labels.length) fail('The graph contains no vertices.');
-    return { labels, edges };
+    return points ? { labels, edges, points } : { labels, edges };
   };
 })();

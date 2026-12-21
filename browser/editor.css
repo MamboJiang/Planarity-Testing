@@ -1,0 +1,67 @@
+#editor {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0;
+  background: #fff;
+  color: #333;
+}
+#editor[hidden] { display: none; }
+#editor .ed-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 0 0 12px;
+  min-height: 48px;
+  align-items: center;
+}
+#editor button {
+  height: 34px;
+  padding-inline: 11px;
+  border: 1px solid #ddd;
+  border-radius: 3px;
+  background: #f5f5f5;
+  color: #333;
+  font: 600 12px Arial, sans-serif;
+  cursor: pointer;
+}
+#editor button:hover:not(:disabled) { background: #e9e9e9; }
+#editor button.is-active, #editor button.is-active:hover {
+  background: #168ab2;
+  border-color: #168ab2;
+  color: #fff;
+}
+#editor button:disabled { opacity: .5; cursor: default; }
+#editor button:focus-visible, #editor .ed-canvas:focus-visible {
+  outline: 2px solid #168ab2;
+  outline-offset: -2px;
+}
+#editor .ed-stage { position: relative; min-height: 0; overflow: hidden; background: white; }
+#editor .ed-canvas { display: block; width: 100%; height: 100%; touch-action: none; -webkit-user-select: none; user-select: none; }
+#editor .ed-canvas[data-tool="node"], #editor .ed-canvas[data-tool="edge"] { cursor: crosshair; }
+#editor .ed-canvas[data-tool="pan"] { cursor: grab; }
+#editor .ed-node { fill: white; stroke: #333; stroke-width: 1.7; vector-effect: non-scaling-stroke; cursor: pointer; }
+#editor .ed-node.is-selected { fill: #e4f5fb; stroke: #168ab2; stroke-width: 2.5; }
+#editor .ed-canvas text { fill: #222; pointer-events: none; font-family: system-ui, sans-serif; font-weight: 600; }
+#editor .ed-edge, #editor .ed-preview { stroke: #555; stroke-width: 1.6; vector-effect: non-scaling-stroke; }
+#editor .ed-edge.is-selected, #editor .ed-preview { stroke: #168ab2; stroke-width: 2; }
+#editor .ed-preview { stroke-dasharray: 6 4; }
+#editor .ed-hit { stroke: transparent; stroke-width: 12; vector-effect: non-scaling-stroke; cursor: pointer; }
+#editor .ed-zoom { position: absolute; bottom: 8px; right: 8px; display: flex; gap: 3px; }
+#editor .ed-zoom button { min-height: 29px; height: 29px; padding-inline: 8px; }
+#editor .ed-status {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 6px 0 0;
+  min-height: 31px;
+  align-items: center;
+  color: #666;
+  font: 12px system-ui, sans-serif;
+}
+#editor .ed-count { white-space: nowrap; }
+
+@media (max-width: 500px) {
+  #editor .ed-toolbar { gap: 3px }
+  #editor button { padding-inline: 6px; font-size: 11px }
+}

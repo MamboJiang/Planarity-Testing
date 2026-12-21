@@ -1,0 +1,80 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+require('../browser/planarity.js');
+require('../browser/proof.js');
+require('../browser/input.js');
+require('./fixtures.js');
+require('../browser/obstruction.js');
+
+function checkLayout(graph) {
+  const proof = analyzeGraph(graph);
+  const original = structuredClone({ graph, proof });
+  const points = obstructionDrawing(graph, proof);
+  assert.deepEqual({ graph, proof }, original);
+  assert.deepEqual(obstructionDrawing(graph, proof), points);
+  assert.equal(points.length, graph.labels.length);
+  for (const [i, [x, y]] of points.entries()) {
+    assert.ok(Number.isFinite(x) && Number.isFinite(y));
+    for (let j = 0; j < i; j++) assert.ok(Math.hypot(points[j][0] - x, points[j][1] - y) > 1e-6);
+  }
+
+  for (const path of proof.paths) {
+    const [x, y] = points[path.vertices[0]], [a, b] = points[path.vertices.at(-1)];
+    let prev = 0;
+    for (const v of path.vertices.slice(1, -1)) {
+      const [u, w] = points[v];
+      assert.ok(Math.abs((u - x) * (b - y) - (w - y) * (a - x)) < 1e-9);
+      const t = ((u - x) * (a - x) + (w - y) * (b - y)) / ((a - x) ** 2 + (b - y) ** 2);
+      assert.ok(t > prev && t < 1);
+      prev = t;
+      for (const other of proof.paths) {
+        if (other === path) continue;
+        const [p, q] = points[other.vertices[0]], [r, s] = points[other.vertices.at(-1)];
+        assert.ok(Math.abs((u - p) * (s - q) - (w - q) * (r - p)) > 1e-6, 'a vertex hides a crossing');
+      }
+    }
+  }
+  return points;
+}
+
+test('the hidden obstruction retains every original vertex and both columns', () => {
+  const points = checkLayout(examples['Hidden K₃,₃']);
+  const [a, b, c, d, e, f] = points;
+  assert.equal(a[0], b[0]);
+  assert.equal(b[0], c[0]);
+  assert.equal(d[0], e[0]);
+  assert.equal(e[0], f[0]);
+  assert.equal((d[0] - a[0]) / (c[1] - a[1]), 1.55);
+  for (const [x, y] of points.slice(9)) assert.ok(Math.abs(x) > 1.55 || Math.abs(y) > 1);
+});
+
+test('the other obstruction stays next to the regular pentagon', () => {
+  const points = checkLayout(examples['Two obstructions']);
+  for (const [x, y] of points.slice(0, 5)) assert.ok(Math.abs(Math.hypot(x, y) - 1) < 1e-9);
+  for (const [x] of points.slice(5)) assert.ok(x > 1);
+});
+
+test('all paths can be subdivided, even with isolated vertices', () => {
+  for (const name of ['Complete · K₅', 'Bipartite · K₃,₃']) {
+    const graph = examples[name];
+    const labels = [...graph.labels, 'isolate'];
+    const edges = [];
+    for (const [i, [a, b]] of graph.edges.entries()) {
+      let prev = a;
+      for (let j = 0; j < i + 1; j++) {
+        const v = labels.push('extra ' + labels.length) - 1;
+        edges.push([prev, v]);
+        prev = v;
+      }
+      edges.push([prev, b]);
+    }
+    checkLayout({ labels, edges });
+  }
+});
+
+test('all 100 vertices of the stress fixture have distinct positions', () => {
+  const graph = parseGraph(readFileSync(join(__dirname, '../test_files/stress test.txt'), 'utf8'));
+  assert.equal(checkLayout(graph).length, 100);
+});
