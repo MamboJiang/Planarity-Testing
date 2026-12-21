@@ -1,128 +1,44 @@
-# 🌐 Planarity Inspector
-> **Hackathon 2025 Project** - *Visualizing Graph Theory Algorithms with Modern Web Tech*
+# Planarity Inspector in the browser
 
-Test Here: [https://planar.mambojiang.site/](https://planar.mambojiang.site/) , The testcases are in the `test_files` folder.
+**Open [browser/index.html](browser/index.html) from a local checkout.** The app runs in the browser from a file URL, including with networking turned off. There is no server, package installation, build step or runtime library. For a portable copy, move the entire `browser/` folder or create one HTML file with the optional command below.
 
-A powerful, interactive web application for testing graph planarity. Unlike standard tools that just say "Yes" or "No", Planarity Inspector **visualizes the proof**: it either constructs a planar embedding or extracts and animates the specific non-planar conflict (Kuratowski subgraph).
+This branch keeps the original hackathon files in `Frontend/` and `Backend/` for comparison. The browser app does not load either directory. The [original snapshot at 9cafbf2](https://github.com/MamboJiang/Planarity-Testing/tree/9cafbf213fd4df8a4d3920d1203d1d61d95d90c1) includes the old setup instructions and screenshots.
 
-![License](https://img.shields.io/badge/license-MIT-blue.svg)
-![Python](https://img.shields.io/badge/python-3.8+-blue.svg)
-![JavaScript](https://img.shields.io/badge/javascript-ES6+-yellow.svg)
-![D3.js](https://img.shields.io/badge/D3.js-v7-orange.svg)
+## Three short demonstrations
 
-## 🚀 Why This Project?
+1. **Find the obstruction.** In **Hidden K₃,₃**, follow A–G–H–F. Choose **Conflict only** to keep 12 of the 19 edges, then **Simplified** to see how those three edges become A–F. Select a path in either diagram. Each connection keeps its actual input vertex and edge IDs.
+2. **Change one edge.** Choose **Test without A–G** and inspect the new drawing. Undo and try **Two obstructions**. Removing an edge from the first obstruction still leaves the other one. The tool reruns the test on the whole edited graph.
+3. **Compare drawings of one graph.** Select **Cycle · C₁₀**. The first layout follows the cycle around a regular decagon. Choose **Compare with triangulation**. The same ten edges now have very different lengths. In **Crossed drawing · K₄**, switching between the input and planar drawings changes the crossing count without changing planarity.
 
-Graph planarity is a fundamental concept in graph theory with applications in circuit design and layout optimization. This tool bridges the gap between abstract algorithms and visual understanding.
+Click a vertex and use the arrow keys, or drag it to move it. Use the zoom buttons and drag the background to pan. The reset button restores a layout. The download button saves the visible drawing as SVG.
 
-### Key Highlights
-*   **Dual-Algorithm Engine**:
-    *   ⚡ **Left-Right Planarity Test (O(n))**: Industry-standard algorithm (via NetworkX) for instant results.
-    *   🛠️ **Kuratowski Search (O(E·N))**: A custom implementation that finds specific $K_5$ or $K_{3,3}$ subdivisions to "prove" non-planarity.
-*   **Interactive Proofs**:
-    *   **Planar**: Physics-based force-directed layout that untangles the graph before your eyes.
-    *   **Non-Planar**: Smooth animations that isolate the conflict subgraph, snapping it to its canonical form.
-*   **Seamless Workflow**: Integrated **Graph Editor** allows you to draw, modify, and re-test graphs instantly.
+## Why the answer is checkable
 
----
+- **Test.** [planarity.js](browser/planarity.js) uses the Left–Right algorithm to produce a cyclic neighbor order for a planar graph or reject it. It only uses the graph's connectivity. The sort-based implementation takes up to O(n + m log m) time for n vertices and m edges.
+- **Non-planar graphs.** [proof.js](browser/proof.js) drops edges that leave the graph non-planar. It follows degree-two chains in the remaining subgraph and checks the full set of endpoint pairs against K₅ or K₃,₃. This gives one edge-minimal obstruction. Others may exist. Its paths have disjoint interiors, so a crossing-free drawing would also give one for the reduced graph. K₅ has ten edges, exceeding the planar bound 3n − 6 = 9. K₃,₃ has nine, exceeding the bipartite planar bound 2n − 4 = 8. See [ETH Zürich’s notes on Kuratowski’s theorem](https://ti.inf.ethz.ch/ew/lehre/GA08/lec-kuratowski.pdf).
+- **Planar graphs.** [drawing.js](browser/drawing.js) places cycles, paths and recognized rectangular grids directly. [balanced.js](browser/balanced.js) tries tree levels or a convex outer face with interior vertices at their neighbors’ averages on components of up to 128 vertices. It checks geometry and spacing before accepting a layout. The general fallback triangulates a temporary copy and uses a canonical ordering. Small fallback components (up to 64 vertices) also get a spacing pass. All views draw only the original edges, except the explicitly simplified obstruction.
+- **Display.** [graph.js](browser/graph.js) renders local SVG. Non-planar files without coordinates use a deterministic starting layout. The positions of crossings can change with a drag. Neither those positions nor the displayed count prove that crossings are unavoidable. The counter measures pairs of intersecting straight segments in the current planar example and pauses above 700 vertices or edges.
 
-## 📸 Screenshots
+The Left–Right test and canonical drawing code adapt NetworkX algorithms in JavaScript. The [BSD notice and source links](browser/NOTICE-planarity.txt) are included in both distributions.
 
-| | |
-|:--:|:--:|
-| <img src="readme_example/UI.png" alt="UI Overview" width="45%"/> | <img src="readme_example/Editor.png" alt="Graph Editor" width="45%"/> |
-| **Modern UI & File Support** | **Built-in Graph Editor** |
-| <img src="readme_example/Planar.png" alt="Planar Graph Result" width="45%"/> | <img src="readme_example/Non-Planar.png" alt="Non-Planar Graph Result" width="45%"/> |
-| **Planar Embedding** | **Conflict Visualization** |
+## Input and limits
 
----
+Use **Edit graph** for a text editor, or **Import graph** for a local file. Try the repository's [test files](test_files/). The file contents determine the answer. Parse errors leave the last valid graph visible.
 
-## ✨ Features
+- For an edge list, put two IDs on each line. Use letters, numbers, underscores, dots, plus or minus signs. A `#` starts a comment.
+- Node-link JSON accepts `nodes` and either `links` or `edges` with `source` and `target`. This preserves isolated vertices.
+- Symmetric binary matrices of size three and above, GraphML and GEXF are supported. Simple GML, coordinate Matrix Market and Pajek inputs matching the fixtures are also recognized. This is a subset of those formats. DOT is unsupported.
+- The model is simple and undirected. Parallel edges merge, self-loops disappear and direction is ignored.
 
-### 🎨 Interactive Graph Editor
-*   **Draw & Edit**: Create nodes/edges with a click. Drag to reorganize.
-*   **Sync & Reload**: Seamlessly switch between the editor and the analyzer.
-*   **Smart Tools**: Auto-snap, selection deletion, and pan/zoom support.
-*   **Import/Export**: Supports `.txt` (Edge List), `.json`, `.gml`, `.graphml`, `.dot`, and more.
+This demonstration targets classroom examples. On non-planar inputs the deletion pass can run the test once per edge on the browser's main thread. Large inputs can take time and dense drawings can have overlapping labels. **Conflict only** fits the obstruction to the canvas. The app does not attempt to minimize crossing counts.
 
-### 📊 Advanced Visualization
-#### For Planar Graphs
-*   **Dynamic Layout**: Uses D3.js force simulation to untangle edges.
-*   **Interactive Physics**: Grab nodes and throw them around—the graph stays planar!
+## Optional developer commands
 
-#### For Non-Planar Graphs
-*   **Conflict Isolation**: Automatically detects and highlights the specific edges causing non-planarity.
-*   **Canonical Morphing**: Watch the graph transform to reveal the hidden $K_5$ or $K_{3,3}$ structure.
-*   **Step-by-Step Animation**: Educational mode to trace the conflict edges one by one.
+From the repository root with Node.js 20 or newer, run the tests and package the app for sharing. Both commands use only built-in Node modules.
 
----
+```sh
+node --test tests/*.test.js
+node scripts/standalone.mjs
+```
 
-## 🛠️ Tech Stack
-
-### Backend (`/Backend`)
-*   **Flask**: Lightweight Python web server.
-*   **NetworkX**: Powerful graph library for the Left-Right planarity test.
-*   **Custom Algorithms**: Implemented logic for Kuratowski subgraph extraction.
-
-### Frontend (`/Frontend`)
-*   **Vanilla JS + ES6**: No heavy framework overhead.
-*   **D3.js v7**: The gold standard for data visualization on the web.
-*   **Glassmorphism UI**: Modern, clean aesthetic with CSS backdrop-filters.
-
----
-
-## 🚀 Getting Started
-
-### Prerequisites
-*   **Python**: 3.8+
-*   **Modern Browser**: Chrome, Firefox, Safari, or Edge
-
-### Installation
-
-1.  **Clone the repository**
-    ```bash
-    git clone https://github.com/MamboJiang/Planarity-Testing.git
-    cd Planarity-Testing
-    ```
-
-2.  **Backend Setup**
-    ```bash
-    cd Backend
-    pip install -r requirements.txt
-    ```
-
-3.  **Start the App**
-    ```bash
-    python app.py
-    ```
-    The backend will start on `http://localhost:5001`.
-
-4.  **Open Frontend**
-    *   Simply open `Frontend/index.html` in your browser.
-    *   (Optional) For best performance, serve it locally:
-        ```bash
-        cd Frontend
-        npx serve .
-        ```
-
----
-
-## 📖 Usage Guide
-
-1.  **Upload or Draw**: Drag & drop a file or use the Editor to create a graph.
-2.  **Select Algorithm**: Choose between "Left-Right" (Fast) or "Kuratowski Search" (Educational).
-3.  **Analyze**: The tool processes the graph.
-    *   **If Planar**: Enjoy the physics simulation.
-    *   **If Non-Planar**: Click "Play Animation" to see the proof.
-4.  **Iterate**: Use the **Reload Analysis** button to re-run tests or jump back to the Editor to fix the graph.
-
----
-
-## 🤝 Contributing
-
-This is a Hackathon project! Ideas and PRs are welcome.
-
-1.  Fork the Project
-2.  Create your Feature Branch (`git checkout -b feature/AmazingFeature`)
-3.  Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
-4.  Push to the Branch (`git push origin feature/AmazingFeature`)
-5.  Open a Pull Request
+The second command writes `Planarity-Inspector.html` at the repository root. This single file includes the code, styles, examples and license notice. No runtime is needed beyond a modern browser.

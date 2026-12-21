@@ -1,0 +1,103 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+for (const name of ['planarity', 'balanced', 'drawing', 'input', 'examples', 'proof', 'graph']) {
+  require('../browser/' + name + '.js');
+}
+
+function checkWitness(graph, proof) {
+  const edges = proof.witness.map(i => graph.edges[i]);
+  assert.equal(Planarity.test(graph.labels.length, edges), false);
+  for (const edge of edges) {
+    assert.equal(Planarity.test(graph.labels.length, edges.filter(e => e !== edge)), true);
+  }
+  const internal = new Set();
+  const used = new Set();
+  for (const [i, path] of proof.paths.entries()) {
+    assert.equal(path.vertices.length, path.edges.length + 1);
+    for (const [j, id] of path.edges.entries()) {
+      assert.equal(proof.pathOf[id], i);
+      assert.ok(!used.has(id));
+      used.add(id);
+      assert.deepEqual(new Set(path.vertices.slice(j, j + 2)), new Set(graph.edges[id]));
+    }
+    for (const v of path.vertices.slice(1, -1)) {
+      assert.ok(!internal.has(v) && !proof.left.includes(v) && !proof.right.includes(v));
+      internal.add(v);
+    }
+  }
+  assert.deepEqual(used, new Set(proof.witness));
+  const reduced = GraphView.scene(graph, proof, 'simple');
+  assert.equal(reduced.edges.length, proof.type === 'K₅' ? 10 : 9);
+  for (const { a, b, path } of reduced.edges) {
+    assert.ok(proof.left.includes(a));
+    assert.ok((proof.right.length ? proof.right : proof.left).includes(b));
+    assert.equal(a, proof.paths[path].vertices[0]);
+    assert.equal(b, proof.paths[path].vertices.at(-1));
+    assert.ok(reduced.points[a] && reduced.points[b]);
+  }
+}
+
+test('the first demo identifies one exact path in the full graph and the reduction', () => {
+  const graph = examples['Hidden K₃,₃'];
+  const proof = analyzeGraph(graph);
+  checkWitness(graph, proof);
+  assert.deepEqual(proof.paths[0].vertices.map(v => graph.labels[v]), ['A', 'G', 'H', 'F']);
+  assert.equal(GraphView.scene(graph, proof, 'isolate').edges.length, 12);
+  for (const id of proof.paths[0].edges) {
+    assert.ok(analyzeGraph({ ...graph, edges: graph.edges.filter((_, i) => i !== id) }).planar);
+  }
+});
+
+test('chains still resolve after changing edge direction, order and vertex IDs', () => {
+  for (const name of ['Complete · K₅', 'Bipartite · K₃,₃']) {
+    const base = examples[name];
+    const n = base.labels.length;
+    const graph = {
+      labels: Array.from({ length: n + base.edges.length + 1 }, (_, i) => 'v' + (i * 47)),
+      edges: base.edges.flatMap(([a, b], i) => [[n + i, a], [b, n + i]]).reverse(),
+    };
+    graph.edges.push([n, graph.labels.length - 1]);
+    const proof = analyzeGraph(graph);
+    checkWitness(graph, proof);
+    assert.ok(proof.paths.every(path => path.edges.length === 2));
+    assert.equal(proof.pathOf.at(-1), -1);
+  }
+});
+
+test('the full graph can have a second obstruction after removing an edge', () => {
+  const graph = examples['Two obstructions'];
+  const first = analyzeGraph(graph);
+  assert.equal(first.type, 'K₅');
+  const edited = { ...graph, edges: graph.edges.filter((_, i) => i !== first.witness[0]) };
+  const second = analyzeGraph(edited);
+  assert.equal(second.type, 'K₃,₃');
+  checkWitness(edited, second);
+});
+
+test('both cycle drawings preserve the input, use distinct coordinates and add no diagonals', () => {
+  const graph = examples['Cycle · C₁₀'];
+  const before = structuredClone(graph);
+  const proof = analyzeGraph(graph);
+  assert.deepEqual(proof.layouts, ['cycle']);
+  const polygon = GraphView.scene(graph, proof, 'planar');
+  const comparison = GraphView.scene(graph, proof, 'compare');
+  assert.deepEqual(polygon.edges, comparison.edges);
+  assert.deepEqual(comparison.edges.map(e => [e.a, e.b]), before.edges);
+  assert.notDeepEqual(polygon.points, comparison.points);
+  assert.deepEqual(graph, before);
+});
+
+test('repository examples can be decided on contents and supply checkable certificates', () => {
+  for (const [file, planar] of Object.entries({
+    'triangle': true, 'complexonenoconflict': true, 'planar_graph': true, 'grid_planar': true,
+    'test_with_errors': true, 'test_with_errors_mixed': true, 'complexonewithconflict': false,
+    'k33_non_planar': false, 'k5_non_planar': false, 'stress test': false,
+    'complex_multi_conflict': false, 'goldner_harary': false,
+  })) {
+    const graph = parseGraph(fs.readFileSync('test_files/' + file + '.txt', 'utf8'));
+    const proof = analyzeGraph(graph);
+    assert.equal(proof.planar, planar, file);
+    if (!planar) checkWitness(graph, proof);
+  }
+});
