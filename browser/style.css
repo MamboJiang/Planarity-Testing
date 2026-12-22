@@ -85,6 +85,8 @@ p { margin-top: 6px }
 .pick { cursor: pointer; pointer-events: stroke }
 .pick:hover ~ .wire { stroke: #222; stroke-width: 3.5px }
 .wire, .trace-line { pointer-events: none }
+#graph .wire.incident { stroke: #087ba7; stroke-width: 2.25 }
+#graph circle.neighbor { stroke: #087ba7; stroke-width: 2; fill: #eaf7fc }
 .zoom {
   position: absolute; bottom: 12px; right: 20px; background: white;
   border: 1px solid var(--line); border-radius: 5px; overflow: hidden;

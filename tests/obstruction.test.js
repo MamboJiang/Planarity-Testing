@@ -105,3 +105,44 @@ test('the stress graph leaves label space and keeps most context edges away from
   });
   assert.ok(throughCenter.length <= 16);
 });
+
+test('a grid attached on one side of the obstruction can occupy that side in two dimensions', () => {
+  const graph = structuredClone(examples['Bipartite · K₃,₃']);
+  const grid = examples['Grid · 4 × 6'];
+  graph.labels.push(...grid.labels.map(label => 'grid' + label));
+  graph.edges.push(...grid.edges.map(([a, b]) => [a + 6, b + 6]), [3, 6], [4, 12], [5, 18]);
+  graph.points = graph.labels.map(() => [0, 0]);
+  const points = checkLayout(graph);
+  const x = points.slice(6).map(p => p[0]), y = points.slice(6).map(p => p[1]);
+  assert.ok(Math.min(...x) > points[3][0]);
+  assert.ok(Math.max(...x) - Math.min(...x) > 1.5);
+  assert.ok(Math.max(...y) - Math.min(...y) > 1.5);
+});
+
+test('the file import layout keeps gray neighbors together and reduces crossings on both dense fixtures', () => {
+  require('../browser/graph.js');
+  for (const [file, limit] of [['stress test.txt', 2400], ['complexonewithconflict.txt', 270]]) {
+    const graph = parseGraph(readFileSync(join(__dirname, '../test_files', file), 'utf8'));
+    graph.points = GraphView.spread(graph);
+    const proof = analyzeGraph(graph);
+    const points = obstructionDrawing(graph, proof);
+    const gray = graph.edges.filter((_, i) => proof.pathOf[i] < 0);
+    const chords = gray.map(([a, b]) => [points[a], points[b]]);
+    const side = (a, b, p) => (b[0] - a[0]) * (p[1] - a[1]) - (p[0] - a[0]) * (b[1] - a[1]);
+    let crossings = 0, short = 0;
+    for (const [i, [a, b]] of chords.entries()) {
+      if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 1.55) short++;
+      for (let j = 0; j < i; j++) {
+        const [c, d] = chords[j];
+        if (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0) crossings++;
+      }
+    }
+    // Count straight segments before routing. The browser comparison uses
+    // the final SVG curves, which can add or remove individual crossings.
+    assert.ok(crossings < limit, file + ' has ' + crossings + ' gray crossings');
+    assert.ok(short >= gray.length / 2, 'at least half the gray edges span less than half the red columns’ separation');
+    for (const [i, [x, y]] of points.entries()) {
+      for (let j = 0; j < i; j++) assert.ok(Math.hypot(points[j][0] - x, points[j][1] - y) > .4);
+    }
+  }
+});

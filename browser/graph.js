@@ -56,48 +56,83 @@ globalThis.GraphView = (() => {
     return { points, edges, mode };
   }
 
-  function fit(points, width, height) {
+  function fit(points, width, height, bounds = points, stretch = 1) {
     let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
-    for (const [x, y] of points) {
+    for (const [x, y] of bounds) {
       l = Math.min(l, x); t = Math.min(t, y);
       r = Math.max(r, x); b = Math.max(b, y);
     }
     const pad = width < 500 ? 27 : 42;
     // Reserve the bottom strip for the zoom controls, especially at the
     // lower-right corner of a grid or a two-column drawing.
-    const k = r === l && t === b ? 1 : Math.min((width - 2 * pad) / (r - l), (height - 90) / (b - t));
-    const shift = Math.min(0, (height - (b - t) * k) / 2 - 60);
-    return points.map(([x, y]) => [(x - (l + r) / 2) * k, (y - (t + b) / 2) * k + shift]);
+    const k = r === l && t === b ? 1 : Math.min((width - 2 * pad) / (r - l), (height - 90) / ((b - t) * stretch));
+    const shift = Math.min(0, (height - (b - t) * k * stretch) / 2 - 60);
+    return points.map(([x, y]) => [(x - (l + r) / 2) * k, (y - (t + b) / 2) * k * stretch + shift]);
   }
 
-  // Bend an extra edge around the pattern if it would otherwise run
-  // directly through a vertex on one of the obstruction paths.
-  function bend([x, y], [u, v], core) {
-    const dx = u - x, dy = v - y;
-    const d2 = dx * dx + dy * dy;
-    for (const [s, t] of core) {
-      const along = ((s - x) * dx + (t - y) * dy) / d2;
-      if (along <= .01 || along >= .99) continue;
-      if (Math.abs((s - x) * dy - (t - y) * dx) < .12 * Math.sqrt(d2)) {
-        return ((x + u) * dy - (y + v) * dx > 0 ? -1 : 1) * .28;
+  // Project each nearby label onto the chord. At that fraction t along
+  // a quadratic Bézier, the sideways offset is 2t(1-t) times the bend
+  // of the control point. Try straight first, then gentle bends each way.
+  function bend([x, y], [u, v], points, core, halfWidth) {
+    const dx = u - x, dy = v - y, length = Math.hypot(dx, dy);
+    const obstacles = [];
+    for (const p of points) {
+      const px = p[0] - x, py = p[1] - y;
+      const t = (dx * px + dy * py) / (length * length);
+      if (t <= .001 || t >= .999) continue;
+      const offset = (py * dx - px * dy) / length;
+      if (Math.abs(offset) > .45 * length + .32) continue;
+      const fixed = core.has(p);
+      obstacles.push([2 * t * (1 - t) * length, offset, fixed ? .32 : .17, fixed ? 27 : 6]);
+    }
+    let curve = 0, best = Infinity;
+    for (let i = 0; i <= 30; i++) {
+      const c = (i % 2 ? -1 : 1) * Math.ceil(i / 2) * .06;
+      let cost = 13 * c * c;
+      if (cost >= best) break;
+      for (const [factor, offset, radius, weight] of obstacles) {
+        const d = Math.abs(factor * c - offset);
+        if (d < radius) cost += weight * (1 - (d / radius) ** 2);
+      }
+      // Charge for the portion of the arc passing through the red paths.
+      for (let j = 1; j < 12; j++) {
+        const t = j / 12, shift = 2 * t * (1 - t) * c;
+        if (Math.abs(x + dx * t - dy * shift) < halfWidth + .08 &&
+            Math.abs(y + dy * t + dx * shift) < 1.08) cost += 2.2;
+      }
+      if (cost < best) {
+        best = cost;
+        curve = c;
       }
     }
-    return 0;
+    return curve;
   }
 
   function mount(svg, graph, proof, target, inputScreen) {
     svg.replaceChildren();
     const { points, edges } = target;
+    const crowded = graph.labels.length > 35;
     const branches = new Set([...(proof.left || []), ...(proof.right || [])]);
     const core = new Set(proof.paths?.flatMap(path => path.vertices));
-    const anchors = [...core].map(v => points[v]);
+    const anchors = new Set([...core].map(v => points[v]));
+    const bounds = points.slice();
+    const obstacles = points.length * edges.length <= 150000 ? points : anchors;
     const order = new Map();
     for (const path of proof.paths || []) {
       path.edges.forEach((id, i) => order.set(id, { from: path.vertices[i], step: order.size }));
     }
     const wires = [...edges].sort((a, b) => a.path - b.path).map(({ a, b, id, path }) => {
       if (order.has(id) && order.get(id).from !== a) [a, b] = [b, a];
-      const curve = path < 0 && !proof.planar ? bend(points[a], points[b], anchors) : 0;
+      const curve = path < 0 && !proof.planar
+        ? bend(points[a], points[b], obstacles, anchors, proof.right.length ? 1.55 : 1) : 0;
+      if (curve) {
+        // Include the arc in Fit, even when it bows outside the vertex bounds.
+        const [x, y] = points[a], dx = points[b][0] - x, dy = points[b][1] - y;
+        for (let i = 1; i < 12; i++) {
+          const t = i / 12, shift = 2 * t * (1 - t) * curve;
+          bounds.push([x + dx * t - dy * shift, y + dy * t + dx * shift]);
+        }
+      }
       const group = make(svg, 'g', { 'data-edge': id, fill: 'none', 'stroke-linecap': 'round' });
       const hit = make(group, 'path', { class: 'pick', stroke: 'transparent', 'stroke-width': 14 });
       make(hit, 'title', {}, graph.labels[a] + ' – ' + graph.labels[b]);
@@ -109,7 +144,9 @@ globalThis.GraphView = (() => {
       const trace = path >= 0 ? make(group, 'path', {
         class: 'trace-line', stroke: red, 'stroke-width': 3.4, pathLength: 1, 'stroke-dasharray': '1 1',
       }) : null;
-      return { id, a, b, path, curve, hit, gap, wire, trace, step: order.get(id)?.step };
+      const nearby = path < 0 && !proof.planar && crowded &&
+        Math.hypot(points[a][0] - points[b][0], points[a][1] - points[b][1]) < 1.4;
+      return { id, a, b, path, curve, nearby, hit, gap, wire, trace, step: order.get(id)?.step };
     });
     const nodes = graph.labels.map((label, v) => {
       const node = make(svg, 'g', {
@@ -123,7 +160,29 @@ globalThis.GraphView = (() => {
       }, label.length > 6 ? label.slice(0, 4) + '…' : label);
       return { node, disk, text };
     });
-    let w, h, sample;
+    // Emphasize one neighborhood without moving the layout or hiding edges.
+    if (!proof.planar && graph.edges.length > proof.witness.length) {
+      let active = null;
+      function inspect(v) {
+        if (v === active) return;
+        active = v;
+        const neighbors = new Set();
+        for (const { a, b, path, wire } of wires) {
+          if (path >= 0) continue;
+          const touches = a === v || b === v;
+          if (touches) neighbors.add(a === v ? b : a);
+          wire.classList.toggle('incident', touches);
+        }
+        nodes.forEach(({ disk }, i) => {
+          disk.classList.toggle('neighbor', !core.has(i) && (i === v || neighbors.has(i)));
+        });
+      }
+      nodes.forEach(({ node }, v) => {
+        node.onpointermove = node.onfocus = () => inspect(v);
+        node.onpointerleave = node.onblur = () => inspect(null);
+      });
+    }
+    let w, h, sample, stretch;
     const camera = { x: 0, y: 0, zoom: 1 };
     const offsets = points.map(() => [0, 0]);
     const coords = points.map(() => [0, 0]);
@@ -136,7 +195,10 @@ globalThis.GraphView = (() => {
       h = svg.clientHeight;
       const from = initial && Math.abs(w - box.width) < 1 && Math.abs(h - box.height) < 1
         ? initial : fit(graph.points, w, h);
-      const to = target.mode === 'force' ? null : fit(points, w, h);
+      // Use spare height on narrow screens to separate the two columns.
+      // Apply the same vertical scale to the bends as to the endpoints.
+      stretch = crowded && proof.right?.length ? Math.min(1.55, Math.max(1, h / w)) : 1;
+      const to = target.mode === 'force' ? null : fit(points, w, h, bounds, stretch);
       sample = proof.planar ? GraphMotion.planar(from, to, graph.edges, w, h)
         : GraphMotion.obstruction(from, to, proof.paths);
     }
@@ -164,12 +226,12 @@ globalThis.GraphView = (() => {
       const tint = (a, b) => 'rgb(' + a.map((n, i) => Math.round(n + (b[i] - n) * mix)).join() + ')';
       const branchFill = tint([255, 255, 255], [200, 48, 41]);
       const branchInk = tint([81, 90, 98], [200, 48, 41]);
-      const context = tint([89, 99, 106], [199, 208, 215]);
+      const context = tint([89, 99, 106], [206, 215, 222]);
+      const local = tint([89, 99, 106], [133, 152, 165]);
       const outline = tint([81, 90, 98], [126, 142, 154]);
       const pending = tint([89, 99, 106], [208, 109, 102]);
       const { zoom, x, y } = camera;
       const selectedPath = proof.pathOf?.[selection] ?? -1;
-      const crowded = graph.labels.length > 35;
       const normal = Math.min(w < 500 ? 13 : 17, (crowded ? Math.min(10, Math.max(6, w / 80)) : 17) * Math.sqrt(zoom));
       nodes.forEach(({ node, disk, text }, v) => {
         const [ax, ay] = positions[v];
@@ -189,17 +251,17 @@ globalThis.GraphView = (() => {
         text.setAttribute('font-size', Math.min(14, radius * Math.min(.95, 2.8 / text.textContent.length)));
         text.setAttribute('fill', branch && mix > .63 ? 'white' : via ? branchInk : '#25282a');
       });
-      for (const { id, a, b, path, curve, hit, gap, wire, trace, step } of wires) {
+      for (const { id, a, b, path, curve, nearby, hit, gap, wire, trace, step } of wires) {
         const [ax, ay] = coords[a], [bx, by] = coords[b];
-        const cx = (ax + bx) / 2 - (by - ay) * curve * bendAmount;
-        const cy = (ay + by) / 2 + (bx - ax) * curve * bendAmount;
+        const cx = (ax + bx) / 2 - (by - ay) * curve * bendAmount / stretch;
+        const cy = (ay + by) / 2 + (bx - ax) * curve * bendAmount * stretch;
         const d = 'M' + ax + ',' + ay + (curve ? ' Q' + cx + ',' + cy + ' ' : ' L') + bx + ',' + by;
         hit.setAttribute('d', d);
         wire.setAttribute('d', d);
         const focus = selection === id || (path >= 0 && path === selectedPath);
         const extra = !proof.planar && path < 0;
-        wire.setAttribute('stroke', focus ? '#0577ab' : extra ? context : trace ? pending : '#59636a');
-        wire.setAttribute('stroke-width', focus ? 4 : extra && crowded ? 1 : crowded && !trace ? 1.4 : extra ? 2 - .6 * mix : 2);
+        wire.setAttribute('stroke', focus ? '#0577ab' : nearby ? local : extra ? context : trace ? pending : '#59636a');
+        wire.setAttribute('stroke-width', focus ? 4 : extra && crowded ? (nearby ? 1.25 : 1) : crowded && !trace ? 1.4 : extra ? 2 - .6 * mix : 2);
         if (trace) {
           gap.setAttribute('d', d);
           gap.setAttribute('stroke-opacity', mix);

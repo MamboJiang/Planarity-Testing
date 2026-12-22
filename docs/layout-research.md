@@ -1,27 +1,33 @@
 # Showing why a graph is non-planar
 
-**Recommendation.** Keep the Left–Right test for the offline inspector. On rejection, find one Kuratowski subdivision, verify its original paths and arrange the rest of the graph around it. For larger inputs where finding the certificate takes most of the time, benchmark direct Boyer–Myrvold extraction next.
+**Recommendation.** Keep the Left–Right test for the offline inspector. On rejection, find one Kuratowski subdivision, verify its original paths and use the original connections to lay out the rest of the graph. For larger inputs where finding the certificate takes most of the time, benchmark direct Boyer–Myrvold extraction next.
 
 A drawing of a square with crossed sides helps explain this choice. Moving two vertices can remove that crossing. A K₃,₃ subdivision, on the other hand, forces a crossing in every plane drawing. Students need to see which paths have that property and how they connect to the rest of their own graph.
 
 ## What changed on the 100-vertex example
 
-The two screenshots show [stress test.txt](../test_files/stress%20test.txt) at the end of playback. Both use a Chromium viewport of 808 × 859 CSS pixels. Click either image for the full size.
+The screenshots show [stress test.txt](../test_files/stress%20test.txt) at the end of playback in the same 808 × 859 Chromium window. The [earlier split view](stress-before.png) had a smaller canvas. Both layouts below have the full canvas, so the change in available space is no longer a factor.
 
-| Previous version · 3a9327b | Revised inspector |
+| Ring layout · 00919e7 | Current layout |
 | --- | --- |
-| [![Previous split view](stress-before.png)](stress-before.png) | [![Full graph and highlighted certificate](stress-after.png)](stress-after.png) |
+| [![Vertices confined to two rings](stress-after.png)](stress-after.png) | [![Short chains and separated neighborhoods](stress-network.png)](stress-network.png) |
 
-| Measurement | Previous | Revised |
-| --- | ---: | ---: |
-| Drawing area in CSS pixels | 456 × 504 | 808 × 689 |
-| Closest pair of vertex centers in CSS pixels | 9.8 | 24.1 |
-| Displayed vertices / original edges | 100 / 321 | 100 / 321 |
-| Edges in the highlighted K₃,₃ | 9 | 9 |
-| Pairs of crossing gray and red edges | 246 | 112 |
-| Pairs of crossing gray edges | 2,569 | 3,842 |
+| Measurement | Split view · 3a9327b | Rings · 00919e7 | Current |
+| --- | ---: | ---: | ---: |
+| Drawing area in CSS pixels | 456 × 504 | 808 × 689 | 808 × 689 |
+| Closest pair of vertex centers in CSS pixels | 9.8 | 24.1 | 35.0 |
+| Displayed vertices / original edges | 100 / 321 | 100 / 321 | 100 / 321 |
+| Edges in the highlighted K₃,₃ | 9 | 9 | 9 |
+| Pairs of crossing gray and red edges | 246 | 112 | 65 |
+| Pairs of crossing gray edges | 2,569 | 3,842 | 1,920 |
+| Mean gray edge length in CSS pixels | — | 244.5 | 162.6 |
+| Gray edge and unrelated vertex disk overlaps | — | 447 | 20 |
 
-**Reading these numbers.** The layout prioritizes tracing the red paths. More of the gray edges intersect one another at the perimeter. The comparison includes the extra canvas space gained by closing the text pane. It measures the particular drawing, with no claim of an optimal crossing count. To measure it, take the distances between SVG vertex centers, approximate each quadratic path by 64 equal arc-length segments, and count a pair of edges once if any two sampled segments cross properly. Ignore pairs sharing an endpoint. This approximation can miss tangencies or intersections at sample boundaries. The stress example guided the layout choices, so these numbers measure the design case and do not predict performance on other graphs.
+The drawing still has dense areas, particularly near the highly connected vertices. Hover over vertex 25 or use Tab to focus it. You can trace the short connections to 23, 24, 26 and 27 as well as the longer ones to 5, 50 and 75.
+
+In [complexonewithconflict.txt](../test_files/complexonewithconflict.txt), only one column of K₃,₃ connects to the gray vertices. The [50-vertex drawing](connected-groups.png) shows those connections together. Gray–gray crossings fell from 431 to 119 and gray–red crossings from 37 to zero.
+
+**How to read the measurements.** Measure distances between SVG vertex centers and edge lengths with the SVG path length. Approximate each quadratic path by 64 equal arc-length segments. Count a pair of edges once if any two sampled segments cross properly, excluding shared endpoints. Count a gray edge and an unrelated vertex once if any sampled segment runs inside its disk. The approximation can miss tangencies or intersections at sample boundaries. These two examples guided the design. Results vary with graph structure and browser arithmetic. In WebKit the current stress drawing had 1,955 gray–gray crossings and 56 gray–red crossings.
 
 ## 1. Find a certificate that can be checked
 
@@ -64,7 +70,13 @@ A cycle should look like a polygon, a path like a line and a rectangular grid li
 
 The two-column K₃,₃ keeps its two parts recognizable. Shifting the middle row separates the three paths that previously crossed at one point. Narrow white gaps distinguish a crossing from a junction. Filled red circles are branch vertices. A hollow red circle is an original vertex along a path. [Research on crossing angles](https://www.sciencedirect.com/science/article/abs/pii/S1045926X14000317) also suggests checking the smallest angle on the path a reader must follow.
 
-For a dense example, [obstruction.js](../browser/obstruction.js) keeps the certificate fixed, estimates a direction for each surrounding vertex from its neighbors, blends that order with input order and assigns spaced positions around the perimeter. Local swaps favor shorter edges and penalize chords that cut across the center. This borrows from [connectivity-based circular ordering](https://i11www.iti.kit.edu/extra/publications/bb-crcl-04.pdf) and [multicriteria drawing](https://arxiv.org/abs/2112.01571). It is a heuristic designed for the highlighted paths.
+The previous layout sorted vertices on rings using a variation of [connectivity-based circular ordering](https://i11www.iti.kit.edu/extra/publications/bb-crcl-04.pdf). That left a clear center but forced long gray edges across the drawing. The current [layout](../browser/obstruction.js) and [renderer](../browser/graph.js) use several criteria, an approach motivated by [multicriteria drawing](https://arxiv.org/abs/2112.01571).
+
+1. Hold the red paths fixed in the target drawing. Find the connected groups among the remaining vertices and use their original positions relative to the certificate. Shift each group toward the red vertices it touches.
+2. Let gray vertices move in two dimensions. Springs pull neighbors together, with weaker pulls at busy hubs. Repulsion leaves space for labels. Space opens gradually for the red paths.
+3. For at most 200 vertices and 550 edges, try small moves in eight directions, decreasing the distance over twelve passes. Score the affected edges for length, crossings and how far they cut into the certificate. Penalize nearly overlapping vertices. A move can go anywhere outside the reserved area.
+4. Try straight gray edges first, then quadratic bends to avoid unrelated vertices and the red paths. For inputs with more than 150,000 vertex–edge pairs, only the red vertices act as obstacles in this step. The search is heuristic. It can leave crossings and label overlaps.
+5. Give short gray edges a slightly darker stroke in dense drawings. Hover or keyboard focus highlights the gray connections to one vertex without changing positions or the certificate.
 
 Two other objectives make sense for different demonstrations. [OGDF’s planarization approach](https://ogdf.github.io/doc/ogdf/classogdf_1_1_subgraph_planarizer.html) starts with a planar subgraph and reinserts edges to limit crossings. It suits a global crossing-reduction demo. [Crossing-optimal extension](https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.ICALP.2021.72) studies adding edges to a fixed drawing within a crossing budget. Its parameterized setting is more useful for a few insertions than for placing hundreds of background edges and their vertices.
 

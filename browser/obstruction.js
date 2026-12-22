@@ -10,7 +10,7 @@ globalThis.obstructionDrawing = function obstructionDrawing(graph, proof) {
   const dense = count > 16;
   if (bipartite) {
     // Offset the middle row to separate the three central crossings.
-    // In a crowded drawing, follow the boundary clockwise around both columns.
+    // Reverse the other column on large inputs to separate consecutive attachments.
     const rows = [-1, 0.16, 1];
     left.forEach((v, i) => { points[v] = [-halfWidth, rows[i]]; });
     right.forEach((v, i) => { points[v] = [halfWidth, rows[dense ? 2 - i : i]]; });
@@ -58,112 +58,148 @@ globalThis.obstructionDrawing = function obstructionDrawing(graph, proof) {
     adjacency[b].push(a);
   }
 
-  // A rounded rectangle leaves room around both columns of K₃,₃.
-  function perimeter(t, width, height) {
-    const x = Math.cos(t), y = Math.sin(t);
-    const r = bipartite ? (x ** 6 + y ** 6) ** (-1 / 6) : 1;
-    return [x * r * width, y * r * height];
-  }
-
-  if (dense) {
-    // Average each vertex's neighbors with the witness fixed. Only the
-    // resulting angles are used, so vertices cannot collapse onto each other.
-    const centers = Array.from(points, p => p || [0, 0]);
-    for (let pass = 0; pass < 16; pass++) {
-      for (const v of outside) {
-        const row = adjacency[v];
-        if (!row.length) continue;
-        let x = 0, y = 0;
-        for (const u of row) { x += centers[u][0]; y += centers[u][1]; }
-        centers[v] = [x / row.length, y / row.length];
+  // Start with the input drawing, shifting each connected group toward
+  // the branch vertices it actually touches. A group attached just on
+  // the right can then settle there without wrapping around the proof.
+  const input = graph.points;
+  const center = [0, 0];
+  const rowSize = Math.ceil(Math.sqrt(count));
+  let span = 0;
+  if (input) {
+    for (let axis = 0; axis < 2; axis++) {
+      let low = Infinity, high = -Infinity;
+      for (const p of input) {
+        low = Math.min(low, p[axis]);
+        high = Math.max(high, p[axis]);
       }
+      for (const v of witness) center[axis] += input[v][axis];
+      center[axis] /= witness.size;
+      span = Math.max(span, (high - low) / 2);
     }
-    const angle = v => Math.atan2(centers[v][1], centers[v][0] / halfWidth);
-    // Mix connectivity with file order to keep paths together.
-    const priority = v => angle(v) + 6 * Math.PI * v / points.length;
-    outside.sort((a, b) => priority(a) - priority(b));
-
-    // Stagger the labels across rings instead of crowding one perimeter.
-    const bands = Math.ceil(count / 50);
-    const center = outside.reduce((sum, v) => sum + angle(v), 0) / count;
-    outside.forEach((v, i) => {
-      const band = i % bands;
-      const n = Math.ceil((count - band) / bands);
-      const t = center + Math.PI * (2 * (Math.floor(i / bands) + band / bands) / n - 1);
-      points[v] = perimeter(t, halfWidth + 0.52 + 0.73 * band, 1.39 + 0.36 * band);
-    });
-
-    // Prefer short context edges and penalize midpoints inside the proof.
-    // Swapping two slots leaves their shared edge unchanged.
-    function cost(v, [x, y], skip) {
-      let total = 0;
+  }
+  const seen = new Set(witness);
+  const spread = Math.max(1, Math.sqrt(count) * .32);
+  for (const root of outside) {
+    if (seen.has(root)) continue;
+    const group = [root];
+    seen.add(root);
+    let x = 0, y = 0, links = 0;
+    for (const v of group) {
       for (const u of adjacency[v]) {
-        if (u === skip) continue;
-        const [a, b] = points[u];
-        const radius = Math.max(Math.abs(x + a) / (2 * halfWidth), Math.abs(y + b) / 2);
-        total += Math.hypot(x - a, y - b) + 20 * Math.max(0, 1.2 - radius);
-      }
-      return total;
-    }
-    // Bound the pairwise search on large files.
-    for (let pass = 0; count <= 160 && pass < 4; pass++) {
-      for (const [i, a] of outside.entries()) {
-        for (let j = 0; j < i; j++) {
-          const b = outside[j], p = points[a], q = points[b];
-          if (cost(a, p, b) + cost(b, q, a) > cost(a, q, b) + cost(b, p, a)) {
-            points[a] = q;
-            points[b] = p;
-          }
+        if (witness.has(u)) {
+          x += points[u][0] / halfWidth;
+          y += points[u][1];
+          links++;
+        } else if (!seen.has(u)) {
+          seen.add(u);
+          group.push(u);
         }
       }
     }
-    return points;
-  }
-
-  // Keep a lightly attached second drawing together beside the obstruction.
-  const anchors = new Set(outside.flatMap(v => adjacency[v].filter(u => points[u])));
-  if (outside.length > 2 && anchors.size < 2 && graph.points) {
-    const [anchor] = anchors;
-    const side = points[anchor]?.[0] < 0 ? -1 : 1;
-    const xs = outside.map(v => graph.points[v][0]), ys = outside.map(v => graph.points[v][1]);
-    const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-    const span = Math.max(Math.max(...xs) - cx, Math.max(...ys) - cy);
-    if (span && new Set(outside.map(v => graph.points[v].join())).size === outside.length) {
-      outside.forEach((v, i) => {
-        points[v] = [side * (bipartite ? 2.8 : 2.25) + (xs[i] - cx) * 0.7 / span, (ys[i] - cy) * 0.7 / span];
-      });
-      return points;
+    const offsetX = links ? 3.4 * x / links : halfWidth + 2;
+    const offsetY = links ? 3.4 * y / links : 0;
+    for (const v of group) {
+      // A small deterministic offset separates coincident starting points.
+      const dx = span ? (input[v][0] - center[0]) * spread / span : .64 * (v % rowSize - rowSize / 2);
+      const dy = span ? (input[v][1] - center[1]) * spread / span : .64 * (Math.floor(v / rowSize) - rowSize / 2);
+      points[v] = [offsetX + dx + .05 * Math.cos(v * 2.4), offsetY + dy + .05 * Math.sin(v * 2.4)];
     }
   }
 
-  // Attach nearby vertices first. Penalize chords through the center,
-  // tightly packed labels and lines that would pass under another vertex.
-  const slots = Array.from({ length: 48 }, (_, i) => perimeter(i * Math.PI / 24, bipartite ? 2.06 : 1.5, 1.5));
-  const placed = points.filter(Boolean);
-  const core = new Set(placed);
-  const connected = v => adjacency[v].filter(u => points[u]).length;
-  while (outside.length) {
-    outside.sort((a, b) => connected(b) - connected(a));
-    const v = outside.shift();
-    const neighbors = adjacency[v].map(u => points[u]).filter(Boolean);
-    let best = Infinity;
-    for (const p of slots) {
-      const gap = Math.min(...placed.map(q => Math.hypot(q[0] - p[0], q[1] - p[1])));
-      let cost = 10 * Math.max(0, 0.46 - gap) - gap * 0.1;
-      for (const q of neighbors) {
-        cost += (core.has(q) ? 1.6 : 1) * Math.hypot(q[0] - p[0], q[1] - p[1]);
-        if (Math.abs(q[0] + p[0]) < 2 * halfWidth && Math.abs(q[1] + p[1]) < 2) cost += 2;
-        for (const other of placed) {
-          if (other !== q) cost += 12 * Math.max(0, 0.2 - distance(other, p, q));
+  // Weaker springs at busy hubs let adjacent chains and clusters stay together.
+  const weight = (a, b) => Math.min(1, 6 / Math.max(adjacency[a].length, adjacency[b].length)) ** 2;
+  const delta = points.map(() => [0, 0]);
+  const stride = Math.ceil(points.length / 250);
+  const rounds = 110;
+  for (let round = 0; round < rounds; round++) {
+    for (const v of outside) {
+      const [x, y] = points[v];
+      let dx = -.015 * x, dy = -.05 * y;
+      for (const u of adjacency[v]) {
+        const a = points[u][0] - x, b = points[u][1] - y;
+        const pull = (1 - .62 / (Math.sqrt(a * a + b * b) || .0001)) * weight(v, u);
+        dx += a * pull;
+        dy += b * pull;
+      }
+      // Rotate the sample on large graphs to bound the work per vertex.
+      for (let u = round % stride; u < points.length; u += stride) {
+        if (v === u) continue;
+        const a = x - points[u][0], b = y - points[u][1];
+        const d2 = a * a + b * b || 1e-8;
+        const push = .08 / d2 + 6 * Math.max(0, .58 / Math.sqrt(d2) - 1);
+        dx += a * push;
+        dy += b * push;
+      }
+      const step = Math.min(.09, .24 * (1 - round / rounds) / Math.hypot(dx, dy));
+      delta[v][0] = dx * step;
+      delta[v][1] = dy * step;
+    }
+    // Open space for the certificate gradually, so nearby vertices can
+    // change sides early on. There is no outer boundary or prescribed radius.
+    const open = Math.min(1, 2 * round / rounds);
+    const w = (halfWidth + .56) * open, h = 1.56 * open;
+    for (const v of outside) {
+      const p = points[v];
+      p[0] += delta[v][0];
+      p[1] += delta[v][1];
+      if (Math.abs(p[0]) < w && Math.abs(p[1]) < h) {
+        const axis = w - Math.abs(p[0]) < h - Math.abs(p[1]) ? 0 : 1;
+        p[axis] = (p[axis] < 0 ? -1 : 1) * (axis ? h : w);
+      }
+    }
+  }
+
+  // Only incident edges can gain or lose crossings when v moves. Keep the
+  // quadratic refinement for classroom examples that fit its work budget.
+  const { edges } = graph;
+  if (points.length > 200 || edges.length > 550) return points;
+  const spacing = points.map((_, v) => witness.has(v) ? .78 : .52);
+  function side(a, b, p) {
+    return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+  }
+  function cost(v, p, best) {
+    const x = Math.abs(p[0]), y = Math.abs(p[1]);
+    if (x < halfWidth + .35 && y < 1.35) return Infinity;
+    let score = 10 * (Math.max(0, x - 4.3) ** 2 + Math.max(0, y - 3.6) ** 2);
+    for (let j = 0; j < points.length; j++) {
+      if (v === j) continue;
+      const d2 = (p[0] - points[j][0]) ** 2 + (p[1] - points[j][1]) ** 2;
+      if (d2 < spacing[j] ** 2) score += 800 * (1 - Math.sqrt(d2) / spacing[j]) ** 2;
+    }
+    for (const u of adjacency[v]) {
+      const q = points[u];
+      score += 10 * weight(v, u) * Math.hypot(p[0] - q[0], p[1] - q[1]);
+      // Crossing the middle usually obscures several highlighted paths.
+      const mid = Math.max(Math.abs(p[0] + q[0]) / (2 * halfWidth), Math.abs(p[1] + q[1]) / 2);
+      score += Math.max(0, 1 - mid) * 50;
+      if (score >= best) break;
+      for (let i = 0; i < edges.length; i++) {
+        const a = edges[i][0], b = edges[i][1];
+        if (a === v || b === v || a === u || b === u) continue;
+        const r = points[a], s = points[b];
+        if (side(p, q, r) * side(p, q, s) < 0 && side(r, s, p) * side(r, s, q) < 0) {
+          score += proof.pathOf[i] >= 0 ? 10 : 1;
         }
       }
-      if (cost < best) {
-        best = cost;
-        points[v] = p;
+    }
+    return score;
+  }
+
+  for (let pass = 0; pass < 12; pass++) {
+    const radius = 1.25 * (1 - pass / 12) ** 1.5 + .05;
+    for (const v of outside) {
+      const [x, y] = points[v];
+      let best = cost(v, points[v], Infinity);
+      for (let i = 0; i < 8; i++) {
+        const angle = i * Math.PI / 4 + pass * 2.4;
+        const candidate = [x + Math.cos(angle) * radius, y + Math.sin(angle) * radius];
+        const score = cost(v, candidate, best);
+        if (score < best) {
+          best = score;
+          points[v] = candidate;
+        }
       }
     }
-    placed.push(points[v]);
-    slots.splice(slots.indexOf(points[v]), 1);
   }
   return points;
 };
