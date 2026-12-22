@@ -78,6 +78,35 @@ test('the full graph can have a second obstruction after removing an edge', () =
   checkWitness(edited, second);
 });
 
+test('block pruning keeps the reverse-deletion witness for dense and reordered inputs', t => {
+  const graph = parseGraph(fs.readFileSync('test_files/stress test.txt', 'utf8'));
+  const n = graph.labels.length;
+  const checks = t.mock.method(Planarity, 'test');
+  for (const edges of [graph.edges, [...graph.edges].reverse()]) {
+    let expected = Array.from(edges.keys());
+    for (let i = edges.length - 1; i >= 0; i--) {
+      const trial = expected.filter(id => id !== i);
+      if (!Planarity.test(n, trial.map(id => edges[id]))) expected = trial;
+    }
+    checks.mock.resetCalls();
+    const proof = analyzeGraph({ labels: graph.labels, edges });
+    assert.deepEqual(proof.witness, expected);
+    assert.ok(checks.mock.calls.every(call => call.arguments[1].length < 3 * n - 5));
+    if (edges === graph.edges) assert.ok(checks.mock.callCount() < edges.length / 4);
+  }
+});
+
+test('an entirely essential subdivision survives every block split', () => {
+  const labels = Array.from({ length: 33 }, (_, i) => String(i));
+  const edges = examples['Bipartite · K₃,₃'].edges.flatMap(([u, v], i) => {
+    const a = 6 + 3 * i;
+    return [[u, a], [a, a + 1], [a + 1, a + 2], [a + 2, v]];
+  });
+  const proof = analyzeGraph({ labels, edges });
+  assert.deepEqual(proof.witness, Array.from(edges.keys()));
+  checkWitness({ labels, edges }, proof);
+});
+
 test('both cycle drawings preserve the input, use distinct coordinates and add no diagonals', () => {
   const graph = examples['Cycle · C₁₀'];
   const before = structuredClone(graph);

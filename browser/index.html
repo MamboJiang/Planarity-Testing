@@ -25,94 +25,134 @@
         <path d="M8.59 10.49 15.42 6.51M8.59 13.51 15.42 17.49"/>
       </svg>Planarity Inspector
     </h1>
-    <button id="new">New</button>
     <span id="filename"></span>
-    <button id="import" title="Import graph">
-      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 5h7l2 2h10v3H6L2 20zm5 7h16l-4 8H3Z"/></svg>Import
-    </button>
+    <nav id="file-actions" aria-label="Graph files" hidden>
+      <button id="new">New</button>
+      <button id="import">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 19V5h6l2 3h10v3M3 19l3-8h16l-3 8z"/></svg>Import
+      </button>
+      <button id="export" disabled>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Export
+      </button>
+    </nav>
     <input id="file" type="file" hidden aria-label="Graph file">
-    <button id="export" title="Export graph" disabled>
-      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M11 3h2v10l4-4 1.5 1.5L12 17l-6.5-6.5L7 9l4 4zM3 15h2v4h14v-4h2v6H3Z"/></svg>Export
-    </button>
   </header>
   <main>
-    <div class="workspace">
-      <div class="visual">
-        <section id="editor" aria-label="Graph editor"></section>
-        <section id="analysis" aria-label="Planarity result" hidden>
-          <div class="analysis-bar">
-            <strong id="verdict" role="status"></strong>
-            <label id="layout-control" hidden><span>Layout</span>
-              <select id="layout" aria-label="Layout">
-                <option value="planar" id="automatic">Automatic</option>
-                <option value="force">Force-directed</option>
-                <option value="compare" id="triangulation">Triangulation</option>
-              </select>
-            </label>
-            <button id="edit">Edit graph</button>
-          </div>
-          <div id="viewport">
-            <svg id="graph" role="group" aria-label="Graph drawing"></svg>
-            <div class="zoom">
-              <button id="minus" aria-label="Zoom out">−</button>
-              <button id="fit">Fit</button>
-              <button id="plus" aria-label="Zoom in">+</button>
-            </div>
-          </div>
-          <div class="status">
-            <span id="stage"></span><span id="counts"></span>
-          </div>
-        </section>
-        <div class="playback">
-          <button id="reset" class="orange" title="Restore input drawing" disabled>
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v6l10-6v14l-10-6v6L2 12z"/></svg>Reset
-          </button>
-          <div id="steps">
-            <button id="prev" title="Previous step" disabled>
-              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h3v14H4zm16 0v14L8 12Z"/></svg>Back
-            </button>
-            <button id="next" class="blue" title="Next step" disabled>
-              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17 5h3v14h-3zM4 5l12 7-12 7Z"/></svg>Step
-            </button>
-            <button id="play" title="Run animation" disabled>
-              <svg aria-hidden="true" viewBox="0 0 24 24"><path id="play-icon" d="M6 4v16l13-8Z"/></svg><span id="play-label">Run</span>
-            </button>
-          </div>
-          <button id="test" class="green" disabled>Test planarity</button>
-          <button id="jump" hidden>Redraw</button>
-        </div>
-        <div id="timeline" hidden>
-          <input type="range" min="0" max="1" value="0" step="0.01" id="progress" aria-label="Animation progress">
-          <span id="counter"></span>
-        </div>
-        <div id="selection" hidden>
-          <span id="route"></span><button id="remove"></button><button id="deselect" aria-label="Clear selection">×</button>
-        </div>
-        <button id="undo" hidden>Undo removal</button>
+    <section id="welcome" aria-label="Start a graph">
+      <div>
+        <button id="browse">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M3 14v6h18v-6"/></svg>
+          <strong>Drop a graph file here</strong>
+          <span>Browse files</span>
+        </button>
+        <button id="open-editor">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 16 16 4l4 4L8 20H4zM14 6l4 4"/></svg>
+          Open graph editor
+        </button>
       </div>
-      <section class="source" aria-label="Text editor">
-        <div class="source-bar">
+    </section>
+    <section id="editor" class="studio" aria-label="Graph editor" hidden>
+      <div class="toolbar ed-toolbar">
+        <div class="tool-group">
+          <button data-tool="select" aria-label="Select" title="Select or move">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 3 6 17 2.5-7.5L20 10z"/></svg><span>Select</span>
+          </button>
+          <button data-tool="node" aria-label="Vertex" title="Add a vertex">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12h8m-4-4v8"/></svg><span>Vertex</span>
+          </button>
+          <button data-tool="edge" aria-label="Edge" title="Connect two vertices">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="m8 16 8-8"/></svg><span>Edge</span>
+          </button>
+          <button data-tool="pan" aria-label="Pan" title="Pan">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3"/></svg>
+          </button>
+        </div>
+        <button data-action="delete" aria-label="Delete" title="Delete selected item">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M9 6V3h6v3m-9 0 1 15h10l1-15m-8 4v7m4-7v7"/></svg>
+        </button>
+        <button data-action="undo" aria-label="Undo" title="Undo">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 4 4 9l5 5M4 9h11a5 5 0 1 1 0 10h-5"/></svg>
+        </button>
+        <button id="toggle-source" aria-pressed="false" aria-controls="text-editor" aria-label="Edge list" title="Edit the edge list">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11"/></svg><span>Edge list</span>
+        </button>
+        <button id="test" class="primary" disabled>Analyze</button>
+      </div>
+      <div id="workarea">
+        <div class="ed-stage">
+          <svg class="ed-canvas" aria-label="Graph canvas. Tab selects vertices, arrows move them, Enter adds or connects." tabindex="0"></svg>
+          <div class="zoom ed-zoom">
+            <button data-action="out" aria-label="Zoom out">−</button>
+            <button data-action="fit">Fit</button>
+            <button data-action="in" aria-label="Zoom in">+</button>
+          </div>
+        </div>
+        <div id="text-editor" hidden>
           <label for="source" id="source-name">Edge list</label>
-          <button id="load" class="green" disabled>Load graph</button>
-          <button id="revert" disabled>Revert to graph</button>
+          <textarea id="source" wrap="off" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" placeholder="One edge per line" aria-describedby="error"></textarea>
         </div>
-        <div class="code">
-          <pre id="lines" aria-hidden="true">1</pre>
-          <textarea id="source" aria-describedby="error" wrap="off" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off"></textarea>
+      </div>
+      <div class="ed-status">
+        <span class="ed-hint" aria-live="polite"></span><span class="ed-count"></span>
+      </div>
+    </section>
+    <section id="analysis" class="studio" aria-label="Planarity result" hidden>
+      <div class="toolbar analysis-bar">
+        <details id="details">
+          <summary title="Why this result?"><strong id="verdict" role="status"></strong>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+          </summary>
+          <div id="explanation">
+            <h2 id="proof-title"></h2>
+            <p id="reason"></p>
+            <p id="summary"></p>
+          </div>
+        </details>
+        <span id="counts"></span>
+        <label id="layout-control" hidden><span>Layout</span>
+          <select id="layout" aria-label="Layout">
+            <option value="planar" id="automatic">Automatic</option>
+            <option value="force">Force-directed</option>
+            <option value="compare" id="triangulation">Triangulation</option>
+          </select>
+        </label>
+        <button id="edit">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 16 16 4l4 4L8 20H4zM14 6l4 4"/></svg>Edit graph
+        </button>
+      </div>
+      <div id="viewport">
+        <svg id="graph" role="group" aria-label="Graph drawing"></svg>
+        <div class="status">
+          <span id="stage"></span>
+          <div id="selection" hidden>
+            <span id="route"></span><button id="remove"></button><button id="deselect" aria-label="Clear selection">×</button>
+          </div>
+          <button id="undo" hidden>Undo removal</button>
         </div>
-        <p id="error" role="alert"></p>
-        <div id="explanation" hidden>
-          <h2 id="proof-title"></h2>
-          <p id="reason"></p>
-          <p id="summary"></p>
+        <div class="zoom">
+          <button id="minus" aria-label="Zoom out">−</button>
+          <button id="fit">Fit</button>
+          <button id="plus" aria-label="Zoom in">+</button>
         </div>
-      </section>
-    </div>
-    <div class="notes">
-      <section><h2>Draw a graph</h2><p>Click to add vertices. Choose <b>Edge</b> and click two vertices to connect them. Use <b>Select</b> to move a vertex or select a vertex or edge for deletion.</p></section>
-      <section><h2>Test planarity</h2><p>Choose <b>Run</b> to watch the graph untangle. For planar graphs, use <b>Layout</b> to try different drawings. For non-planar graphs, use <b>Step</b> to follow the red edges of a K₅ or K₃,₃ subdivision.</p></section>
-      <section><h2>Enter an edge list</h2><p>Type two vertex names per line, separated by a space. Choose <b>Load graph</b> to update the drawing. You can also import a local file or paste node-link JSON.</p></section>
-    </div>
+      </div>
+      <div class="playback" role="group" aria-label="Animation">
+        <button id="reset" title="Reset to input" aria-label="Reset">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8 8 0 1 1 1 7"/></svg>
+        </button>
+        <button id="prev" title="Previous step" aria-label="Back" disabled>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5v14m14 0L9 12l10-7z"/></svg>
+        </button>
+        <button id="play" class="primary">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path id="play-icon" d="M6 4v16l13-8Z"/></svg><span id="play-label">Play</span>
+        </button>
+        <button id="next" title="Next step" aria-label="Step">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 5v14M5 19l10-7L5 5z"/></svg>
+        </button>
+        <input type="range" min="0" max="1" value="0" step="0.01" id="progress" aria-label="Animation progress">
+        <span id="counter"></span>
+      </div>
+    </section>
+    <p id="error" role="alert"></p>
     <noscript>Enable JavaScript to run the planarity test locally.</noscript>
   </main>
   <dialog id="download" aria-labelledby="download-title">

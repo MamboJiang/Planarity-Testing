@@ -101,11 +101,15 @@ globalThis.GraphView = (() => {
       const group = make(svg, 'g', { 'data-edge': id, fill: 'none', 'stroke-linecap': 'round' });
       const hit = make(group, 'path', { class: 'pick', stroke: 'transparent', 'stroke-width': 14 });
       make(hit, 'title', {}, graph.labels[a] + ' – ' + graph.labels[b]);
+      // The white margin separates crossing paths without inventing a vertex.
+      const gap = path >= 0 ? make(group, 'path', {
+        stroke: 'white', 'stroke-width': 7, 'pointer-events': 'none',
+      }) : null;
       const wire = make(group, 'path', { class: 'wire' });
       const trace = path >= 0 ? make(group, 'path', {
         class: 'trace-line', stroke: red, 'stroke-width': 3.4, pathLength: 1, 'stroke-dasharray': '1 1',
       }) : null;
-      return { id, a, b, path, curve, hit, wire, trace, step: order.get(id)?.step };
+      return { id, a, b, path, curve, hit, gap, wire, trace, step: order.get(id)?.step };
     });
     const nodes = graph.labels.map((label, v) => {
       const node = make(svg, 'g', {
@@ -155,17 +159,18 @@ globalThis.GraphView = (() => {
 
     function frame(time, selection) {
       sample(time, positions);
-      const mix = GraphMotion.smooth(time);
+      const mix = GraphMotion.smooth(time * 2.8);
       const bendAmount = GraphMotion.smooth(time / 4);
       const tint = (a, b) => 'rgb(' + a.map((n, i) => Math.round(n + (b[i] - n) * mix)).join() + ')';
       const branchFill = tint([255, 255, 255], [200, 48, 41]);
       const branchInk = tint([81, 90, 98], [200, 48, 41]);
-      const context = tint([89, 99, 106], [160, 169, 176]);
-      const pending = tint([89, 99, 106], [205, 124, 118]);
+      const context = tint([89, 99, 106], [199, 208, 215]);
+      const outline = tint([81, 90, 98], [126, 142, 154]);
+      const pending = tint([89, 99, 106], [208, 109, 102]);
       const { zoom, x, y } = camera;
       const selectedPath = proof.pathOf?.[selection] ?? -1;
       const crowded = graph.labels.length > 35;
-      const normal = Math.min(w < 500 ? 13 : 17, (crowded ? 8 : 17) * Math.sqrt(zoom));
+      const normal = Math.min(w < 500 ? 13 : 17, (crowded ? Math.min(10, Math.max(6, w / 80)) : 17) * Math.sqrt(zoom));
       nodes.forEach(({ node, disk, text }, v) => {
         const [ax, ay] = positions[v];
         const [ox, oy] = offsets[v];
@@ -179,11 +184,12 @@ globalThis.GraphView = (() => {
         const radius = normal + (size - normal) * mix;
         disk.setAttribute('r', radius);
         disk.setAttribute('fill', branch ? branchFill : 'white');
-        disk.setAttribute('stroke', branch || via ? branchInk : '#515a62');
+        disk.setAttribute('stroke', branch || via ? branchInk : proof.planar ? '#515a62' : outline);
+        disk.setAttribute('stroke-width', crowded && !core.has(v) ? 1.2 : 1.8);
         text.setAttribute('font-size', Math.min(14, radius * Math.min(.95, 2.8 / text.textContent.length)));
         text.setAttribute('fill', branch && mix > .63 ? 'white' : via ? branchInk : '#25282a');
       });
-      for (const { id, a, b, path, curve, hit, wire, trace, step } of wires) {
+      for (const { id, a, b, path, curve, hit, gap, wire, trace, step } of wires) {
         const [ax, ay] = coords[a], [bx, by] = coords[b];
         const cx = (ax + bx) / 2 - (by - ay) * curve * bendAmount;
         const cy = (ay + by) / 2 + (bx - ax) * curve * bendAmount;
@@ -193,8 +199,10 @@ globalThis.GraphView = (() => {
         const focus = selection === id || (path >= 0 && path === selectedPath);
         const extra = !proof.planar && path < 0;
         wire.setAttribute('stroke', focus ? '#0577ab' : extra ? context : trace ? pending : '#59636a');
-        wire.setAttribute('stroke-width', focus ? 4 : crowded ? 1.4 : extra ? 2 - .6 * mix : 2);
+        wire.setAttribute('stroke-width', focus ? 4 : extra && crowded ? 1 : crowded && !trace ? 1.4 : extra ? 2 - .6 * mix : 2);
         if (trace) {
+          gap.setAttribute('d', d);
+          gap.setAttribute('stroke-opacity', mix);
           trace.setAttribute('d', d);
           const fraction = GraphMotion.smooth(time - 1 - step);
           trace.setAttribute('visibility', fraction && !focus ? 'visible' : 'hidden');

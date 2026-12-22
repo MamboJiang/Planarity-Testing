@@ -8,13 +8,36 @@ globalThis.analyzeGraph = function analyzeGraph({ labels, edges }) {
     return { planar: true, points, layouts, rotation };
   }
 
-  // Keep a deletion if the remaining graph is still nonplanar. An edge that
-  // was necessary stays necessary under all subsequent deletions.
-  let witness = Array.from(edges.keys());
-  for (let i = edges.length - 1; i >= 0; i--) {
-    const trial = witness.filter(id => id !== i);
-    if (!Planarity.test(n, trial.map(id => edges[id]))) witness = trial;
+  // Any 3n−5 edges violate the planar density bound for a simple graph.
+  // Reverse deletion would discard every edge beyond that prefix.
+  const limit = Math.min(edges.length, 3 * n - 5);
+  let witness = Array.from({ length: limit }, (_, i) => i);
+
+  function drop(lo, hi) {
+    // Even the smaller obstruction, K₃,₃, needs nine edges.
+    if (witness.length - (hi - lo) < 9) return false;
+    const trial = witness.slice(0, lo).concat(witness.slice(hi));
+    if (Planarity.test(n, trial.map(id => edges[id]))) return false;
+    witness = trial;
+    return true;
   }
+
+  // QuickXplain-style bisection. If removing a block leaves a nonplanar
+  // graph, removing its edges one by one would succeed at every step.
+  // Visit later indices first so earlier ones keep their original positions.
+  function prune(lo, hi) {
+    if (hi - lo <= 24) {
+      for (let i = hi - 1; i >= lo; i--) drop(i, i + 1);
+      return;
+    }
+    const mid = Math.floor((lo + hi) / 2);
+    const removed = drop(mid, hi);
+    if (!removed) prune(mid, hi);
+    // Dropping both halves would make the graph planar. When the right
+    // half is gone, skip that redundant test and split the left directly.
+    if (removed || !drop(lo, mid)) prune(lo, mid);
+  }
+  prune(0, limit);
 
   const adjacent = Array.from({ length: n }, () => []);
   for (const id of witness) {

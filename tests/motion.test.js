@@ -45,6 +45,31 @@ test('free springs respond to dragging, keep the selected vertex pinned and repl
   assert.deepEqual(at(motion, input, 1), free);
 });
 
+test('spring relaxation leaves room between vertices and unrelated segments', () => {
+  for (const name of ['planarity', 'balanced', 'drawing']) require('../browser/' + name + '.js');
+  const edges = [[1, 0], [2, 0], [3, 0], [4, 2], [5, 2], [6, 0], [7, 0], [8, 3], [9, 8],
+    [10, 2], [11, 1], [12, 7], [1, 10], [10, 3], [2, 6], [7, 4], [6, 1], [1, 8], [3, 11], [3, 7], [7, 10]];
+  const drawing = planarDrawing(Planarity.embedding(13, edges));
+  const bounds = [0, 1].map(axis => {
+    const values = drawing.map(p => p[axis]);
+    return [Math.min(...values), Math.max(...values)];
+  });
+  const scale = Math.min(...bounds.map(([a, b], axis) => (axis ? 540 : 680) / (b - a)));
+  const points = drawing.map(p => p.map((d, i) => (d - (bounds[i][0] + bounds[i][1]) / 2) * scale));
+  const motion = GraphMotion.planar(points, null, edges, 770, 640);
+  for (let frame = 0; frame <= 120; frame++) {
+    const state = at(motion, points, frame / 120);
+    for (const [a, b] of edges) {
+      const [x, y] = state[a], dx = state[b][0] - x, dy = state[b][1] - y;
+      for (const [v, [u, w]] of state.entries()) {
+        if (v === a || v === b) continue;
+        const t = Math.max(0, Math.min(1, ((u - x) * dx + (w - y) * dy) / (dx * dx + dy * dy)));
+        assert.ok(Math.hypot(u - x - t * dx, w - y - t * dy) >= 20 - 1e-6);
+      }
+    }
+  }
+});
+
 for (const name of ['Hidden K₃,₃', 'Two obstructions']) {
   test(name + ' moves the actual path endpoints and rewinds without a jump', () => {
     const graph = examples[name], proof = analyzeGraph(graph);
@@ -52,6 +77,7 @@ for (const name of ['Hidden K₃,₃', 'Two obstructions']) {
     const input = graph.points.map(([x, y]) => [x - 250, y - 120]);
     const motion = GraphMotion.obstruction(input, target, proof.paths);
     assert.deepEqual(at(motion, input, 0), input);
+    assert.deepEqual(at(motion, input, .3), input, 'colors change before vertices move');
     const midway = at(motion, input, 1.5);
     assert.notDeepEqual(midway, at(motion, input, 1));
     assert.notDeepEqual(midway, at(motion, input, 2));

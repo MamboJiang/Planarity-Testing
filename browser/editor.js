@@ -12,24 +12,10 @@
     const host = document.getElementById('editor');
     let labels = [...graph.labels], edges = graph.edges.map(e => [...e]), points = graph.points.map(p => [...p]);
     let tool = labels.length ? 'select' : 'node', selection = null, start = null, drag = null;
-    let view = { x: 0, y: 0, k: 1 }, history = [];
+    let view = { x: 0, y: 0, k: 1 }, initialScale, history = [];
     const events = new AbortController();
     const listen = (el, type, fn, options = {}) => el.addEventListener(type, fn, { ...options, signal: events.signal });
-    host.innerHTML = `
-      <div class="ed-toolbar" aria-label="Graph tools">
-        <button type="button" data-tool="select">Select</button>
-        <button type="button" data-tool="node">Vertex</button>
-        <button type="button" data-tool="edge">Edge</button>
-        <button type="button" data-tool="pan">Pan</button>
-        <button type="button" data-action="delete">Delete</button>
-        <button type="button" data-action="undo">Undo</button>
-      </div>
-      <div class="ed-stage">
-        <svg class="ed-canvas" aria-label="Graph canvas. Tab selects vertices, arrows move them, Enter adds or connects." tabindex="0"></svg>
-        <div class="ed-zoom"><button type="button" data-action="out" aria-label="Zoom out">−</button><button type="button" data-action="fit">Fit</button><button type="button" data-action="in" aria-label="Zoom in">+</button></div>
-      </div>
-      <div class="ed-status"><span class="ed-hint" aria-live="polite"></span><span class="ed-count"></span></div>`;
-    const svg = host.querySelector('svg');
+    const svg = host.querySelector('.ed-canvas');
     let width = svg.clientWidth || 1000, height = svg.clientHeight || 600;
     const world = element('g', {}, svg);
     const edgeLayer = element('g', {}, world), nodeLayer = element('g', {}, world);
@@ -50,6 +36,7 @@
           ? Math.min(maxX > minX ? Math.max(1, width - 80) / (maxX - minX) : Infinity, maxY > minY ? Math.max(1, height - 80) / (maxY - minY) : Infinity) : 1;
         view = { k, x: width / 2 - k * (minX + maxX) / 2, y: height / 2 - k * (minY + maxY) / 2 };
       }
+      initialScale = view.k;
       render();
     }
     function render() {
@@ -62,11 +49,12 @@
         element('line', { ...attrs, class: 'ed-edge' + (selection?.type === 'edge' && selection.i === i ? ' is-selected' : '') }, g);
         element('line', { ...attrs, class: 'ed-hit' }, g);
       });
+      const fontSize = labels.length > 35 ? Math.min(12, Math.max(8, 9 * Math.sqrt(view.k / initialScale))) : 12;
       points.forEach(([x, y], i) => {
         const g = element('g', { transform: 'translate(' + x + ' ' + y + ')', 'data-node': i }, nodeLayer);
-        element('circle', { r: Math.max(13, labels[i].length * 3.6 + 4) * size,
+        element('circle', { r: Math.max(fontSize + 1, labels[i].length * .3 * fontSize + 3) * size,
           class: 'ed-node' + ((selection?.type === 'node' && selection.i === i) || start === i ? ' is-selected' : '') }, g);
-        const t = element('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': 12 * size }, g);
+        const t = element('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': fontSize * size }, g);
         t.textContent = labels[i];
       });
       preview.style.display = start === null ? 'none' : '';
@@ -171,6 +159,7 @@
       }
     });
     listen(host, 'keydown', e => {
+      if (e.target.tagName === 'TEXTAREA') return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
       if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); remove(); return; }
       if (e.key === 'Escape' && start !== null) { start = null; render(); return; }
@@ -199,9 +188,9 @@
     fit();
     const resize = new ResizeObserver(() => {
       if (!svg.clientWidth || !svg.clientHeight) return;
-      view.x += (svg.clientWidth - width) / 2;
-      view.y += (svg.clientHeight - height) / 2;
-      width = svg.clientWidth; height = svg.clientHeight; render();
+      if (width === svg.clientWidth && height === svg.clientHeight) return;
+      width = svg.clientWidth; height = svg.clientHeight;
+      fit();
     });
     resize.observe(svg);
     function screenPoints() {
@@ -211,6 +200,6 @@
         return [p.x, p.y];
       });
     }
-    return { snapshot, screenPoints, fit, undo, destroy() { events.abort(); resize.disconnect(); host.replaceChildren(); } };
+    return { snapshot, screenPoints, fit, undo, destroy() { events.abort(); resize.disconnect(); svg.replaceChildren(); } };
   };
 })();

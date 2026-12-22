@@ -4,9 +4,16 @@ globalThis.obstructionDrawing = function obstructionDrawing(graph, proof) {
   const points = Array(graph.labels.length);
   const bipartite = right.length > 0;
   const halfWidth = bipartite ? 1.55 : 1;
+  const witness = new Set(paths.flatMap(path => path.vertices));
+  const outside = [...points.keys()].filter(v => !witness.has(v));
+  const count = outside.length;
+  const dense = count > 16;
   if (bipartite) {
-    left.forEach((v, i) => { points[v] = [-halfWidth, i - 1]; });
-    right.forEach((v, i) => { points[v] = [halfWidth, i - 1]; });
+    // Offset the middle row to separate the three central crossings.
+    // In a crowded drawing, follow the boundary clockwise around both columns.
+    const rows = [-1, 0.16, 1];
+    left.forEach((v, i) => { points[v] = [-halfWidth, rows[i]]; });
+    right.forEach((v, i) => { points[v] = [halfWidth, rows[dense ? 2 - i : i]]; });
   } else {
     left.forEach((v, i) => {
       const angle = 2 * Math.PI * i / 5;
@@ -44,27 +51,73 @@ globalThis.obstructionDrawing = function obstructionDrawing(graph, proof) {
     }
   }
 
-  const outside = [...points.keys()].filter(v => !points[v]);
-  if (!outside.length) return points;
-  // Arrange context around the core. A rounded rectangle leaves room around
-  // both columns, while a circle follows the boundary of the pentagon.
-  const dense = outside.length > 16;
-  const count = dense ? outside.length : 48;
-  const slots = Array.from({ length: count }, (_, i) => {
-    const t = 2 * Math.PI * i / count;
-    const x = Math.cos(t), y = Math.sin(t);
-    const r = bipartite ? (x ** 6 + y ** 6) ** (-1 / 6) : 1;
-    return [x * r * (bipartite ? 2.06 : 1.5), y * r * 1.5];
-  });
-  if (dense) {
-    outside.forEach((v, i) => { points[v] = slots[i]; });
-    return points;
-  }
-
+  if (!count) return points;
   const adjacency = Array.from(points, () => []);
   for (const [a, b] of graph.edges) {
     adjacency[a].push(b);
     adjacency[b].push(a);
+  }
+
+  // A rounded rectangle leaves room around both columns of K₃,₃.
+  function perimeter(t, width, height) {
+    const x = Math.cos(t), y = Math.sin(t);
+    const r = bipartite ? (x ** 6 + y ** 6) ** (-1 / 6) : 1;
+    return [x * r * width, y * r * height];
+  }
+
+  if (dense) {
+    // Average each vertex's neighbors with the witness fixed. Only the
+    // resulting angles are used, so vertices cannot collapse onto each other.
+    const centers = Array.from(points, p => p || [0, 0]);
+    for (let pass = 0; pass < 16; pass++) {
+      for (const v of outside) {
+        const row = adjacency[v];
+        if (!row.length) continue;
+        let x = 0, y = 0;
+        for (const u of row) { x += centers[u][0]; y += centers[u][1]; }
+        centers[v] = [x / row.length, y / row.length];
+      }
+    }
+    const angle = v => Math.atan2(centers[v][1], centers[v][0] / halfWidth);
+    // Mix connectivity with file order to keep paths together.
+    const priority = v => angle(v) + 6 * Math.PI * v / points.length;
+    outside.sort((a, b) => priority(a) - priority(b));
+
+    // Stagger the labels across rings instead of crowding one perimeter.
+    const bands = Math.ceil(count / 50);
+    const center = outside.reduce((sum, v) => sum + angle(v), 0) / count;
+    outside.forEach((v, i) => {
+      const band = i % bands;
+      const n = Math.ceil((count - band) / bands);
+      const t = center + Math.PI * (2 * (Math.floor(i / bands) + band / bands) / n - 1);
+      points[v] = perimeter(t, halfWidth + 0.52 + 0.73 * band, 1.39 + 0.36 * band);
+    });
+
+    // Prefer short context edges and penalize midpoints inside the proof.
+    // Swapping two slots leaves their shared edge unchanged.
+    function cost(v, [x, y], skip) {
+      let total = 0;
+      for (const u of adjacency[v]) {
+        if (u === skip) continue;
+        const [a, b] = points[u];
+        const radius = Math.max(Math.abs(x + a) / (2 * halfWidth), Math.abs(y + b) / 2);
+        total += Math.hypot(x - a, y - b) + 20 * Math.max(0, 1.2 - radius);
+      }
+      return total;
+    }
+    // Bound the pairwise search on large files.
+    for (let pass = 0; count <= 160 && pass < 4; pass++) {
+      for (const [i, a] of outside.entries()) {
+        for (let j = 0; j < i; j++) {
+          const b = outside[j], p = points[a], q = points[b];
+          if (cost(a, p, b) + cost(b, q, a) > cost(a, q, b) + cost(b, p, a)) {
+            points[a] = q;
+            points[b] = p;
+          }
+        }
+      }
+    }
+    return points;
   }
 
   // Keep a lightly attached second drawing together beside the obstruction.
@@ -85,6 +138,7 @@ globalThis.obstructionDrawing = function obstructionDrawing(graph, proof) {
 
   // Attach nearby vertices first. Penalize chords through the center,
   // tightly packed labels and lines that would pass under another vertex.
+  const slots = Array.from({ length: 48 }, (_, i) => perimeter(i * Math.PI / 24, bipartite ? 2.06 : 1.5, 1.5));
   const placed = points.filter(Boolean);
   const core = new Set(placed);
   const connected = v => adjacency[v].filter(u => points[u]).length;

@@ -5,7 +5,7 @@
   const layout = $('layout');
   const history = [];
   let graph, editor, proof, drawing, steps, selected, current, total, animation, originalScreen, settling;
-  let listed = '', dirty = false;
+  let listed = '';
   const empty = () => ({ labels: [], edges: [], points: [] });
 
   function asJSON() {
@@ -15,7 +15,7 @@
     }, null, 2);
   }
 
-  function updateSource() {
+  function updateSource(typing = false) {
     const { labels, edges } = graph;
     const canList = labels.every(id => /^[\p{L}\p{N}_.+-]+$/u.test(id) && !/^(?:di)?graph$/i.test(id));
     const incident = new Set(edges.flat());
@@ -24,78 +24,123 @@
       .concat(labels.filter((_, v) => !incident.has(v)).map(id => '@vertex ' + id)).join('\n') : asJSON();
     $('source-name').textContent = canList ? 'Edge list' : 'Graph data';
     $('download').querySelector('[value=txt]').disabled = !canList;
-    if (!dirty) source.value = listed;
-    source.oninput();
-  }
-
-  source.oninput = () => {
-    dirty = source.value !== listed;
-    $('load').disabled = !source.value.trim();
-    $('revert').disabled = !dirty;
+    if (!typing) {
+      source.value = listed;
+      source.setSelectionRange(0, 0);
+    }
     $('error').textContent = '';
-    $('lines').textContent = source.value.split('\n').map((_, i) => i + 1).join('\n');
-    $('lines').scrollTop = source.scrollTop;
-    const blank = !graph.labels.length;
-    $('export').disabled = blank;
-    $('test').disabled = blank;
-    if (!proof) $('play').disabled = $('next').disabled = blank;
-  };
-  source.onscroll = () => { $('lines').scrollTop = source.scrollTop; };
-  $('revert').onclick = () => { source.value = listed; source.oninput(); };
+    source.removeAttribute('aria-invalid');
+    $('export').disabled = $('test').disabled = !labels.length;
+  }
 
   function stop() {
     cancelAnimationFrame(animation);
     cancelAnimationFrame(settling);
-    settling = 0;
-    animation = 0;
-    $('play-label').textContent = 'Run';
+    settling = animation = 0;
+    $('play-label').textContent = current === total && proof ? 'Replay' : 'Play';
     $('play-icon').setAttribute('d', 'M6 4v16l13-8Z');
   }
 
-  function edit(data, filename = '') {
+  function edit(data, filename = '', typing = false) {
     stop();
     proof = drawing = null;
     svg.replaceChildren();
     history.length = 0;
-    $('analysis').hidden = $('timeline').hidden = $('explanation').hidden = true;
-    $('jump').hidden = $('selection').hidden = $('undo').hidden = true;
-    $('test').hidden = $('editor').hidden = false;
-    $('prev').disabled = $('reset').disabled = true;
-    $('next').disabled = $('play').disabled = false;
+    $('analysis').hidden = $('welcome').hidden = true;
+    $('file-actions').hidden = $('editor').hidden = false;
     if (data) {
       editor?.destroy();
       graph = data;
       graph.points ??= GraphView.spread(graph);
-      dirty = false;
       $('filename').textContent = filename;
       editor = createGraphEditor(graph, data => {
         graph = data;
         updateSource();
       });
-      updateSource();
+      updateSource(typing);
     }
   }
 
-  function load(text, filename) {
+  $('toggle-source').onclick = () => {
+    const panel = $('text-editor');
+    if (!panel.hidden && source.hasAttribute('aria-invalid')) updateSource();
+    panel.hidden = !panel.hidden;
+    $('toggle-source').setAttribute('aria-pressed', String(!panel.hidden));
+    if (!panel.hidden) source.focus();
+  };
+  function load(text, filename = '', typing = false) {
+    let data;
     try {
-      edit(parseGraph(text), filename);
+      data = typing && !text.trim() ? empty() : parseGraph(text);
     } catch (error) {
       $('error').textContent = error.message;
+      if (typing) {
+        source.setAttribute('aria-invalid', 'true');
+        $('export').disabled = $('test').disabled = true;
+      }
+      return;
     }
+    const inEditor = !$('editor').hidden;
+    if (typing && !data.points) {
+      const byId = new Map(graph.labels.map((id, i) => [id, graph.points[i]]));
+      if (data.labels.every(id => byId.has(id))) data.points = data.labels.map(id => byId.get(id));
+    }
+    edit(data, filename, typing);
+    if (!inEditor) $('test').click();
   }
-  $('new').onclick = () => edit(empty());
-  $('load').onclick = () => load(source.value, '');
-  $('import').onclick = () => { stop(); $('file').click(); };
+  source.oninput = () => load(source.value, '', true);
+  $('open-editor').onclick = () => edit(empty());
+  $('new').onclick = () => {
+    stop();
+    $('error').textContent = '';
+    history.length = 0;
+    $('welcome').hidden = false;
+    $('editor').hidden = $('analysis').hidden = $('file-actions').hidden = true;
+    $('text-editor').hidden = true;
+    $('toggle-source').setAttribute('aria-pressed', 'false');
+    $('filename').textContent = '';
+    editor?.destroy();
+    editor = graph = proof = drawing = null;
+    svg.replaceChildren();
+    source.value = '';
+    $('browse').focus();
+  };
+  $('import').onclick = $('browse').onclick = () => { stop(); $('file').click(); };
   $('file').onchange = async () => {
     const file = $('file').files[0];
     if (!file) return;
     $('file').value = '';
     load(await file.text(), file.name);
   };
+  document.ondragover = event => {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    document.body.classList.add('dropping');
+  };
+  document.ondragleave = event => {
+    if (!event.relatedTarget) document.body.classList.remove('dropping');
+  };
+  document.ondrop = async event => {
+    event.preventDefault();
+    document.body.classList.remove('dropping');
+    const file = event.dataTransfer.files[0];
+    if (file) load(await file.text(), file.name);
+  };
+  document.onpaste = event => {
+    if (event.target === source || $('download').open) return;
+    const text = event.clipboardData.getData('text/plain');
+    if (text.trim()) load(text);
+  };
   $('edit').onclick = () => {
     if (history.length) edit(graph, $('filename').textContent);
     else edit();
   };
+  document.addEventListener('pointerdown', e => {
+    if (!e.target.closest('#details')) $('details').open = false;
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') $('details').open = false;
+  });
 
   function countCrossings() {
     const points = drawing.coords;
@@ -124,19 +169,18 @@
     drawing.frame(current, selected);
     $('progress').value = current;
     $('prev').disabled = current === 0;
-    $('jump').hidden = current === total || proof.planar;
-    $('jump').textContent = proof.planar ? 'Redraw' : 'Show ' + proof.type;
     $('next').disabled = current === total;
-    $('counter').textContent = 'Step ' + Math.ceil(current) + ' / ' + total;
+    $('counter').textContent = proof.planar ? Math.round(current * 100) + '%' : 'Step ' + Math.ceil(current) + ' / ' + total;
+    if (!animation) $('play-label').textContent = current === total ? 'Replay' : 'Play';
     if (proof.planar) {
       const state = layout.value === 'force' ? 'Drag to pull neighbors'
         : current === 0 ? 'Starting positions' : current === 1 ? layout.selectedOptions[0].textContent : 'Redrawing';
       $('stage').textContent = state + ' · ' + countCrossings();
     } else {
       const edge = steps[Math.ceil(current) - 2];
-      $('stage').textContent = current === 0 ? 'Input drawing' : current <= 1 ? 'Finding the ' + proof.type + ' paths' :
+      $('stage').textContent = current === 0 ? 'Input drawing' : current <= 1 ? 'Highlighting the ' + proof.type + ' paths' :
         current === total
-          ? proof.type + ' · ' + steps.length + ' original edges in red'
+          ? steps.length + ' of ' + graph.edges.length + ' edges in red'
           : 'Tracing ' + edge.map(v => graph.labels[v]).join(' – ');
     }
   }
@@ -160,7 +204,7 @@
     $('proof-title').textContent = title;
     $('reason').textContent = reason;
     $('summary').textContent = mode === 'force'
-      ? 'Physics can introduce crossings. Choose ' + descriptions[kind][0] + ' to restore a crossing-free drawing.'
+      ? 'Dragging can introduce crossings. Choose ' + descriptions[kind][0] + ' to restore a crossing-free drawing.'
       : 'The Left–Right test checks the graph’s connections. Moving vertices changes the drawing but keeps those connections.';
     drawing = GraphView.mount(svg, graph, proof, GraphView.scene(graph, proof, mode), screen);
     current = 0;
@@ -173,9 +217,10 @@
     stop();
     proof = result;
     selected = null;
-    $('editor').hidden = $('test').hidden = $('selection').hidden = true;
-    $('analysis').hidden = $('jump').hidden = $('timeline').hidden = $('explanation').hidden = false;
-    $('reset').disabled = $('play').disabled = false;
+    $('editor').hidden = $('selection').hidden = true;
+    $('details').open = false;
+    $('analysis').hidden = false;
+    $('error').textContent = '';
     $('undo').hidden = !history.length;
     $('counts').textContent = graph.labels.length + (graph.labels.length === 1 ? ' vertex · ' : ' vertices · ') +
       graph.edges.length + (graph.edges.length === 1 ? ' edge' : ' edges');
@@ -192,19 +237,23 @@
       $('triangulation').hidden = graph.labels.length < 4 || proof.layouts.every(mode => ['path', 'isolate'].includes(mode));
       showLayout(inputScreen);
     } else {
-      $('proof-title').textContent = type + (proof.witness.length > proof.paths.length ? ' subdivision' : ' subgraph');
-      $('reason').textContent = proof.witness.length + ' of ' + graph.edges.length + ' edges form ' + proof.paths.length +
-        ' paths. Small red rings mark intermediate vertices. The paths only meet at their ends.';
-      $('summary').textContent = proof.right.length
-        ? 'Each of three vertices connects to all three opposite vertices. K₃,₃ has 9 edges, exceeding the planar bipartite limit of 8 for six vertices.'
-        : 'Every pair of the five vertices is connected. K₅ has 10 edges, exceeding the simple planar limit of 9 for five vertices.';
+      const subdivided = proof.witness.length > proof.paths.length;
+      const names = group => group.map(v => graph.labels[v]).join(', ');
+      $('proof-title').textContent = type + (subdivided ? ' subdivision' : ' subgraph');
+      $('reason').textContent = (proof.right.length
+        ? 'Each vertex in {' + names(proof.left) + '} connects to all three in {' + names(proof.right) + '}.'
+        : 'Every pair in {' + names(proof.left) + '} is connected.') +
+        (subdivided ? ' The paths only meet at their ends. Red rings mark intermediate vertices.' : '');
+      $('summary').textContent = (subdivided ? 'Replacing each path with one edge gives ' + type + '. ' : '') +
+        (proof.right.length
+          ? 'A simple planar bipartite graph on six vertices has at most eight edges. K₃,₃ has nine.'
+          : 'A simple planar graph on five vertices has at most nine edges. K₅ has ten.');
       drawing = GraphView.mount(svg, graph, proof, GraphView.scene(graph, proof, 'redraw'), inputScreen);
       paint();
     }
   }
 
   function start() {
-    if (!proof) analyze(editor.screenPoints());
     stop();
     selected = null;
     $('selection').hidden = true;
@@ -241,7 +290,10 @@
     showLayout(screenPoints());
     animate(total, true);
   };
-  $('test').onclick = $('jump').onclick = () => { start(); animate(total, true); };
+  $('test').onclick = () => {
+    analyze(editor.screenPoints());
+    animate(total, true);
+  };
   $('play').onclick = () => {
     if (animation) return stop();
     start();
@@ -352,7 +404,7 @@
     if (!type || type === 'cancel') return;
     let data = type === 'json' ? asJSON() : listed;
     if (type === 'svg') {
-      const original = proof ? svg : $('editor').querySelector('svg');
+      const original = proof ? svg : $('editor').querySelector('.ed-canvas');
       const copy = original.cloneNode(true);
       copy.setAttribute('width', original.clientWidth);
       copy.setAttribute('height', original.clientHeight);
@@ -375,5 +427,4 @@
   new ResizeObserver(() => {
     if (drawing && svg.clientWidth) { drawing.resize(); paint(); }
   }).observe(svg);
-  edit(empty());
 })();

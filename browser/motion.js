@@ -3,6 +3,39 @@
 globalThis.GraphMotion = (() => {
   const smooth = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
 
+  // For a spring step, keep each vertex and both ends of a nonincident
+  // edge inside disks smaller than half their current separation. Every
+  // interpolated point of the segment then stays clear of the vertex.
+  function clearance(points, edges, velocity) {
+    const limits = points.map(() => Infinity);
+    for (const [a, b] of edges) {
+      const [x, y] = points[a], dx = points[b][0] - x, dy = points[b][1] - y;
+      const length2 = dx * dx + dy * dy;
+      if (!length2) continue;
+      for (let v = 0; v < points.length; v++) {
+        if (v === a || v === b) continue;
+        const u = points[v][0] - x, w = points[v][1] - y;
+        const t = Math.max(0, Math.min(1, (u * dx + w * dy) / length2));
+        const xGap = u - t * dx, yGap = w - t * dy;
+        const gap = Math.sqrt(xGap ** 2 + yGap ** 2);
+        limits[v] = Math.min(limits[v], gap);
+        limits[a] = Math.min(limits[a], gap);
+        limits[b] = Math.min(limits[b], gap);
+        // Push away from nearby edge interiors as well as other vertices.
+        if (gap > 0 && gap < 42 && t > 0 && t < 1) {
+          const force = .16 * (42 / gap - 1);
+          velocity[v][0] += force * xGap;
+          velocity[v][1] += force * yGap;
+          velocity[a][0] -= (1 - t) * force * xGap;
+          velocity[a][1] -= (1 - t) * force * yGap;
+          velocity[b][0] -= t * force * xGap;
+          velocity[b][1] -= t * force * yGap;
+        }
+      }
+    }
+    return limits;
+  }
+
   // With a target, springs guide the drawing into its planar embedding.
   // Without one, only the input edges, repulsion and centering act on it.
   function springs(points, edges, width, height, target) {
@@ -15,7 +48,7 @@ globalThis.GraphMotion = (() => {
     const rest = edges.map(([a, b]) => target
       ? Math.hypot(target[a][0] - target[b][0], target[a][1] - target[b][1]) : length);
 
-    let sample = 0;
+    let sample = 0, margin;
     return function tick(fixed = -1) {
       function push(a, b, x, y, force) {
         velocity[a][0] += x * force;
@@ -43,12 +76,21 @@ globalThis.GraphMotion = (() => {
           push(a, b, x, y, repel / d);
         }
       }
+      // Apply only to free relaxation. The initial untangling must allow
+      // edges to move past vertices. Direct user drags remain unrestricted.
+      const safe = !target && n <= 128 ? clearance(points, edges, velocity) : null;
+      if (safe && !margin) margin = safe.map(d => Math.min(20, .8 * d));
       for (let v = 0; v < n; v++) {
         const p = points[v], speed = velocity[v];
         if (v === fixed) { speed.fill(0); continue; }
         for (let axis = 0; axis < 2; axis++) {
           const aim = target ? target[v][axis] : 0;
           speed[axis] = .8 * speed[axis] + (aim - p[axis]) * (target ? .021 : .003);
+        }
+        const limit = safe ? .42 * Math.max(0, safe[v] - margin[v]) : Infinity;
+        const scale = Math.min(1, limit / Math.max(1e-8, Math.hypot(...speed)));
+        for (let axis = 0; axis < 2; axis++) {
+          speed[axis] *= scale;
           const next = p[axis] + speed[axis];
           const limit = Math.max(limits[axis], Math.abs(p[axis]));
           p[axis] = Math.max(-limit, Math.min(limit, next));
@@ -132,7 +174,9 @@ globalThis.GraphMotion = (() => {
     }
     return function sample(time, positions) {
       for (let v = 0; v < positions.length; v++) {
-        const t = time <= 1 ? smooth(time) : arrival[v] ? smooth(time - arrival[v] + 1) : 1;
+        // Briefly highlight the certificate in the original drawing before
+        // the surrounding vertices move away.
+        const t = time <= 1 ? smooth((time - .3) / .7) : arrival[v] ? smooth(time - arrival[v] + 1) : 1;
         const [x, y] = time <= 1 ? from[v] : waiting[v];
         const [u, w] = time <= 1 ? waiting[v] : target[v];
         const dx = u - x, dy = w - y;

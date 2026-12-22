@@ -74,7 +74,34 @@ test('all paths can be subdivided, even with isolated vertices', () => {
   }
 });
 
-test('all 100 vertices of the stress fixture have distinct positions', () => {
+test('the two-column drawing separates the nine K₃,₃ crossings', () => {
+  const graph = examples['Bipartite · K₃,₃'];
+  const points = checkLayout(graph);
+  const crossings = new Set();
+  for (const [a, b] of graph.edges) {
+    for (const [c, d] of graph.edges) {
+      const dy = points[c][1] - points[a][1], end = points[b][1] - points[d][1];
+      if (dy <= 0 || end <= 0) continue;
+      const t = dy / (dy + end);
+      const y = points[a][1] + t * (points[b][1] - points[a][1]);
+      crossings.add(t.toFixed(5) + ',' + y.toFixed(5));
+    }
+  }
+  assert.equal(crossings.size, 9);
+});
+
+test('the stress graph leaves label space and keeps most context edges away from the center', () => {
   const graph = parseGraph(readFileSync(join(__dirname, '../test_files/stress test.txt'), 'utf8'));
-  assert.equal(checkLayout(graph).length, 100);
+  const points = checkLayout(graph);
+  assert.equal(points.length, 100);
+  for (const [i, [x, y]] of points.entries()) {
+    for (let j = 0; j < i; j++) assert.ok(Math.hypot(points[j][0] - x, points[j][1] - y) > 0.18);
+  }
+  // Measure straight chords here. The renderer can bend individual wires.
+  const { pathOf } = analyzeGraph(graph);
+  const throughCenter = graph.edges.filter(([a, b], id) => {
+    const [x, y] = points[a], [u, v] = points[b];
+    return pathOf[id] < 0 && Math.abs((x + u) / 2) < 1.4 && Math.abs((y + v) / 2) < 0.9;
+  });
+  assert.ok(throughCenter.length <= 16);
 });
