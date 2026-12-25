@@ -4,30 +4,48 @@
 
 A drawing of a square with crossed sides helps explain this choice. Moving two vertices can remove that crossing. A K₃,₃ subdivision, on the other hand, forces a crossing in every plane drawing. Students need to see which paths have that property and how they connect to the rest of their own graph.
 
-## What changed on the 100-vertex example
+## Why did the inspector pick K₃,₃ here?
 
-The screenshots show [stress test.txt](../test_files/stress%20test.txt) at the end of playback in the same 808 × 859 Chromium window. The [earlier split view](stress-before.png) had a smaller canvas. Both layouts below have the full canvas, so the change in available space is no longer a factor.
+[Stress test.txt](../test_files/stress%20test.txt) contains both patterns. Vertices 0 through 9 form a complete graph. [Kuratowski’s theorem](https://ti.inf.ethz.ch/ew/lehre/GA08/lec-kuratowski.pdf) says a subdivision of either K₅ or K₃,₃ suffices to prove non-planarity. The choice between them comes from the order in which the inspector tries to remove edges.
 
-| Ring layout · 00919e7 | Current layout |
-| --- | --- |
-| [![Vertices confined to two rings](stress-after.png)](stress-after.png) | [![Short chains and separated neighborhoods](stress-network.png)](stress-network.png) |
+In this file the first 19 edges form a planar graph. Edge 20 joins 2 to 5 and completes the following nine connections.
 
-| Measurement | Split view · 3a9327b | Rings · 00919e7 | Current |
+| From | To 3 | To 4 | To 5 |
 | --- | ---: | ---: | ---: |
-| Drawing area in CSS pixels | 456 × 504 | 808 × 689 | 808 × 689 |
-| Closest pair of vertex centers in CSS pixels | 9.8 | 24.1 | 35.0 |
-| Displayed vertices / original edges | 100 / 321 | 100 / 321 | 100 / 321 |
-| Edges in the highlighted K₃,₃ | 9 | 9 | 9 |
-| Pairs of crossing gray and red edges | 246 | 112 | 65 |
-| Pairs of crossing gray edges | 2,569 | 3,842 | 1,920 |
-| Mean gray edge length in CSS pixels | — | 244.5 | 162.6 |
-| Gray edge and unrelated vertex disk overlaps | — | 447 | 20 |
+| 0 | Line 3 | Line 4 | Line 5 |
+| 1 | Line 11 | Line 12 | Line 13 |
+| 2 | Line 18 | Line 19 | Line 20 |
 
-The drawing still has dense areas, particularly near the highly connected vertices. Hover over vertex 25 or use Tab to focus it. You can trace the short connections to 23, 24, 26 and 27 as well as the longer ones to 5, 50 and 75.
+The search tries to discard later edges first. Everything after line 20 can go because those nine connections already prove non-planarity. That includes edge 3–4 on line 25, which would have completed the K₅ on vertices 0 through 4. Pruning the remaining edges leaves exactly the nine above. Extra edges such as 0–1 stay in the original graph and appear in gray.
 
-In [complexonewithconflict.txt](../test_files/complexonewithconflict.txt), only one column of K₃,₃ connects to the gray vertices. The [50-vertex drawing](connected-groups.png) shows those connections together. Gray–gray crossings fell from 431 to 119 and gray–red crossings from 37 to zero.
+| [Original order](../test_files/stress%20test.txt) | [Same edges with the ten K₅ edges first](stress-k5-first.txt) |
+| --- | --- |
+| [![Nine red edges form K₃,₃](stress-placement.png)](stress-placement.png) | [![Ten red edges form K₅](stress-k5-first.png)](stress-k5-first.png) |
 
-**How to read the measurements.** Measure distances between SVG vertex centers and edge lengths with the SVG path length. Approximate each quadratic path by 64 equal arc-length segments. Count a pair of edges once if any two sampled segments cross properly, excluding shared endpoints. Count a gray edge and an unrelated vertex once if any sampled segment runs inside its disk. The approximation can miss tangencies or intersections at sample boundaries. These two examples guided the design. Results vary with graph structure and browser arithmetic. In WebKit the current stress drawing had 1,955 gray–gray crossings and 56 gray–red crossings.
+Drop each file into the inspector and click the verdict. Both show 100 vertices and 321 edges. In the second file the first ten edges already prove non-planarity, so the same procedure keeps K₅. The [regression test](../tests/proof.test.js) checks both outcomes.
+
+**A possible classroom rule.** If the goal is to minimize how many vertices a student has to follow, compare several verified certificates by the number of intermediate vertices, then by the number of branch vertices. Here both have zero intermediate vertices and K₅ wins five to six. If the goal is to highlight as few edges as possible, K₃,₃ wins nine to ten. The current search stops with one certificate. It never ranks alternatives.
+
+## What changed in the drawing
+
+The red pattern can sit above, beside or within a group of gray vertices, depending on the input positions and connections. Compare the [previous 100-vertex layout](stress-network.png) with the original-order drawing above. For [complexonewithconflict.txt](../test_files/complexonewithconflict.txt), only one column connects to the gray vertices. The pattern settles to their right.
+
+| 50 vertices · 6f5a807 | 50 vertices · current placement |
+| --- | --- |
+| [![Previous placement](connected-groups.png)](connected-groups.png) | [![The left column faces the gray connections](connected-placement.png)](connected-placement.png) |
+
+Both runs used an 808 × 859 Chromium window with an 808 × 689 drawing area. All original edges and vertices remained visible.
+
+| Measurement | 100 vertices · 6f5a807 | 100 · current | 50 vertices · 6f5a807 | 50 · current |
+| --- | ---: | ---: | ---: | ---: |
+| Pairs of crossing gray and red edges | 65 | 54 | 0 | 0 |
+| Pairs of crossing gray edges | 1,920 | 1,892 | 119 | 100 |
+| Mean gray edge length in CSS pixels | 162.6 | 157.2 | 115.0 | 83.3 |
+| Closest pair of vertex centers in CSS pixels | 35.0 | 31.0 | 55.2 | 40.3 |
+
+On the 100-vertex example, the number of gray edges overlapping unrelated vertex disks fell from 20 to 13, counting each edge–disk pair once. The closest vertices moved closer together. Busy hubs still have many crossings. Hover over vertex 25 or use Tab to focus it to see the gray edges incident to it.
+
+**How to read the measurements.** Measure distances between SVG vertex centers and edge lengths with the SVG path length. Approximate each quadratic path by 64 equal arc-length segments. Count a pair of edges once if any two sampled segments cross properly, excluding shared endpoints. Count a gray edge and an unrelated vertex once if any sampled segment runs inside its disk. The approximation can miss tangencies or intersections at sample boundaries. These two examples guided the design. Results vary with graph structure and browser arithmetic. In WebKit, gray–red crossings on the stress graph stayed at 56, gray–gray crossings fell from 1,955 to 1,950 and average gray edge length rose from 160.3 to 168.8 pixels.
 
 ## 1. Find a certificate that can be checked
 
@@ -70,12 +88,14 @@ A cycle should look like a polygon, a path like a line and a rectangular grid li
 
 The two-column K₃,₃ keeps its two parts recognizable. Shifting the middle row separates the three paths that previously crossed at one point. Narrow white gaps distinguish a crossing from a junction. Filled red circles are branch vertices. A hollow red circle is an original vertex along a path. [Research on crossing angles](https://www.sciencedirect.com/science/article/abs/pii/S1045926X14000317) also suggests checking the smallest angle on the path a reader must follow.
 
-The previous layout sorted vertices on rings using a variation of [connectivity-based circular ordering](https://i11www.iti.kit.edu/extra/publications/bb-crcl-04.pdf). That left a clear center but forced long gray edges across the drawing. The current [layout](../browser/obstruction.js) and [renderer](../browser/graph.js) use several criteria, an approach motivated by [multicriteria drawing](https://arxiv.org/abs/2112.01571).
+**First, help the reader follow an edge and find the same vertex after motion.** [Ware et al.](https://www.cs.kent.edu/~jmaletic/cs63903/papers/Ware02.pdf) found that features along the path being traced, including crossings and changes of direction, affected how long people took to read paths. [Archambault and Purchase](https://doi.org/10.1007/978-3-642-36763-2_42) studied how preserving spatial relationships helps people orient themselves in changing graphs. These are reasons to measure crossings on the highlighted paths separately and to limit how far the rest of the graph moves.
 
-1. Hold the red paths fixed in the target drawing. Find the connected groups among the remaining vertices and use their original positions relative to the certificate. Shift each group toward the red vertices it touches.
-2. Let gray vertices move in two dimensions. Springs pull neighbors together, with weaker pulls at busy hubs. Repulsion leaves space for labels. Space opens gradually for the red paths.
-3. For at most 200 vertices and 550 edges, try small moves in eight directions, decreasing the distance over twelve passes. Score the affected edges for length, crossings and how far they cut into the certificate. Penalize nearly overlapping vertices. A move can go anywhere outside the reserved area.
-4. Try straight gray edges first, then quadratic bends to avoid unrelated vertices and the red paths. For inputs with more than 150,000 vertex–edge pairs, only the red vertices act as obstacles in this step. The search is heuristic. It can leave crossings and label overlaps.
+**Then refine the overall drawing.** [Multicriteria graph drawing](https://arxiv.org/abs/2112.01571) considers competing goals such as vertex spacing, crossings and edge length. [A 2025 comparison](https://drops.dagstuhl.de/storage/00lipics/lipics-vol357-gd2025/html/LIPIcs.GD.2025.7/LIPIcs.GD.2025.7.html) shows why drawings with similar scores still need visual inspection. The [layout](../browser/obstruction.js) and [renderer](../browser/graph.js) use the following heuristics.
+
+1. Locate the red vertices in the input and try a 17 × 17 grid of positions around their average location. Score movement, the lengths of connections to gray vertices and overlap with other vertices and gray edge midpoints. For K₃,₃, also try swapping the two columns when coordinates are available. The idea of fitting a recognizable shape into a larger drawing comes from [layout with nonlinear constraints](https://doi.org/10.1007/978-3-642-11805-0_37). The inspector uses a bounded search over translations and reflections.
+2. Keep the chosen pattern legible while springs pull gray vertices toward their neighbors and gently toward their own starting points. Repulsion leaves space for labels. Fit the camera to the whole drawing. A centrally located pattern can stay central.
+3. For at most 200 vertices and 550 edges, try small moves in eight directions, decreasing the distance over twelve passes. Score movement, edge length, crossings, vertex spacing and intrusion into the red paths.
+4. Try straight gray edges first, then quadratic bends to avoid unrelated vertices and red paths. For up to 550 edges and 150,000 vertex–edge pairs, estimate crossings against other edges drawn as straight chords. Above 150,000 pairs, only the red vertices act as obstacles during routing. Crossings and label overlaps can remain.
 5. Give short gray edges a slightly darker stroke in dense drawings. Hover or keyboard focus highlights the gray connections to one vertex without changing positions or the certificate.
 
 Two other objectives make sense for different demonstrations. [OGDF’s planarization approach](https://ogdf.github.io/doc/ogdf/classogdf_1_1_subgraph_planarizer.html) starts with a planar subgraph and reinserts edges to limit crossings. It suits a global crossing-reduction demo. [Crossing-optimal extension](https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.ICALP.2021.72) studies adding edges to a fixed drawing within a crossing budget. Its parameterized setting is more useful for a few insertions than for placing hundreds of background edges and their vertices.

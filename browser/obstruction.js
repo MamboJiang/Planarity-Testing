@@ -53,17 +53,17 @@ globalThis.obstructionDrawing = function obstructionDrawing(graph, proof) {
 
   if (!count) return points;
   const adjacency = Array.from(points, () => []);
+  const links = [];
   for (const [a, b] of graph.edges) {
     adjacency[a].push(b);
     adjacency[b].push(a);
+    if (witness.has(a) !== witness.has(b)) links.push(witness.has(a) ? [b, a] : [a, b]);
   }
 
-  // Start with the input drawing, shifting each connected group toward
-  // the branch vertices it actually touches. A group attached just on
-  // the right can then settle there without wrapping around the proof.
+  // Fit the pattern to the input drawing. Here (0, 0) is its original
+  // centroid, which can be anywhere relative to the rest of the graph.
   const input = graph.points;
   const center = [0, 0];
-  const rowSize = Math.ceil(Math.sqrt(count));
   let span = 0;
   if (input) {
     for (let axis = 0; axis < 2; axis++) {
@@ -77,33 +77,88 @@ globalThis.obstructionDrawing = function obstructionDrawing(graph, proof) {
       span = Math.max(span, (high - low) / 2);
     }
   }
-  const seen = new Set(witness);
   const spread = Math.max(1, Math.sqrt(count) * .32);
-  for (const root of outside) {
-    if (seen.has(root)) continue;
-    const group = [root];
-    seen.add(root);
-    let x = 0, y = 0, links = 0;
-    for (const v of group) {
-      for (const u of adjacency[v]) {
-        if (witness.has(u)) {
-          x += points[u][0] / halfWidth;
-          y += points[u][1];
-          links++;
-        } else if (!seen.has(u)) {
-          seen.add(u);
-          group.push(u);
-        }
+  const rowSize = Math.ceil(Math.sqrt(count));
+  // With no usable coordinates, start on the side where links enter.
+  const bias = [0, 0];
+  if (!span && links.length) {
+    for (const [, u] of links) {
+      bias[0] += points[u][0];
+      bias[1] += points[u][1];
+    }
+    bias[0] *= 2 / links.length;
+    bias[1] *= 2 / links.length;
+  }
+  const midpoints = [];
+  for (const v of outside) {
+    const x = span ? (input[v][0] - center[0]) * spread / span : bias[0] + .68 * (v % rowSize - rowSize / 2);
+    const y = span ? (input[v][1] - center[1]) * spread / span : bias[1] + .68 * (Math.floor(v / rowSize) - rowSize / 2);
+    points[v] = [x + .05 * Math.cos(v * 2.4), y + .05 * Math.sin(v * 2.4)];
+    for (const u of adjacency[v]) {
+      if (u < v && !witness.has(u)) midpoints.push([(points[v][0] + points[u][0]) / 2, (points[v][1] + points[u][1]) / 2]);
+    }
+  }
+
+  // The mean squared length of all attachments is a quadratic in the
+  // translation. Compute its coefficients once for both column orders.
+  let targetX = 0, targetY = 0, mirrorX = 0, mirrorCost = 0;
+  for (const [v, u] of links) {
+    const [x, y] = points[v], [a, b] = points[u];
+    targetX += (x - a) / links.length;
+    targetY += (y - b) / links.length;
+    mirrorX += (x + a) / links.length;
+    mirrorCost += 4 * x * a / links.length;
+  }
+  mirrorCost += targetX ** 2 - mirrorX ** 2;
+
+  // Move the entire certificate together. Prefer its original neighborhood
+  // and short attachments, avoiding other labels and busy edge corridors.
+  function placement(x, y) {
+    let score = x * x + y * y;
+    if (links.length) {
+      const normal = (x - targetX) ** 2;
+      const reflected = bipartite && span ? (x - mirrorX) ** 2 + mirrorCost : Infinity;
+      score += Math.min(normal, reflected) + (y - targetY) ** 2;
+    }
+    for (const v of outside) {
+      const [a, b] = points[v];
+      score += 4 * Math.max(0, Math.min(halfWidth + .56 - Math.abs(x - a), 1.56 - Math.abs(y - b)));
+    }
+    for (const [a, b] of midpoints) {
+      score += 1.6 * Math.max(0, Math.min(halfWidth + .15 - Math.abs(x - a), 1.15 - Math.abs(y - b)));
+    }
+    return score;
+  }
+  let cx = 0, cy = 0, lowest = placement(0, 0);
+  const step = (spread + 2) / 8;
+  for (let i = -8; i <= 8; i++) {
+    for (let j = -8; j <= 8; j++) {
+      const x = i * step, y = j * step, score = placement(x, y);
+      if (score < lowest) {
+        lowest = score;
+        cx = x;
+        cy = y;
       }
     }
-    const offsetX = links ? 3.4 * x / links : halfWidth + 2;
-    const offsetY = links ? 3.4 * y / links : 0;
-    for (const v of group) {
-      // A small deterministic offset separates coincident starting points.
-      const dx = span ? (input[v][0] - center[0]) * spread / span : .64 * (v % rowSize - rowSize / 2);
-      const dy = span ? (input[v][1] - center[1]) * spread / span : .64 * (Math.floor(v / rowSize) - rowSize / 2);
-      points[v] = [offsetX + dx + .05 * Math.cos(v * 2.4), offsetY + dy + .05 * Math.sin(v * 2.4)];
-    }
+  }
+  if (bipartite && span && (cx - mirrorX) ** 2 + mirrorCost < (cx - targetX) ** 2) {
+    for (const v of witness) points[v][0] *= -1;
+  }
+  // Work in coordinates relative to the chosen site for routing. The camera
+  // fits the entire drawing. Each spring pulls back toward its own input point.
+  const home = [];
+  const w = halfWidth + .5, h = 1.5;
+  function clearPattern(p) {
+    if (Math.abs(p[0]) >= w || Math.abs(p[1]) >= h) return;
+    const axis = w - Math.abs(p[0]) < h - Math.abs(p[1]) ? 0 : 1;
+    p[axis] = (p[axis] < 0 ? -1 : 1) * (axis ? h : w);
+  }
+  for (const v of outside) {
+    const p = points[v];
+    p[0] -= cx;
+    p[1] -= cy;
+    home[v] = p.slice();
+    clearPattern(p);
   }
 
   // Weaker springs at busy hubs let adjacent chains and clusters stay together.
@@ -114,10 +169,10 @@ globalThis.obstructionDrawing = function obstructionDrawing(graph, proof) {
   for (let round = 0; round < rounds; round++) {
     for (const v of outside) {
       const [x, y] = points[v];
-      let dx = -.015 * x, dy = -.05 * y;
+      let dx = .06 * (home[v][0] - x), dy = .06 * (home[v][1] - y);
       for (const u of adjacency[v]) {
         const a = points[u][0] - x, b = points[u][1] - y;
-        const pull = (1 - .62 / (Math.sqrt(a * a + b * b) || .0001)) * weight(v, u);
+        const pull = (1 - .63 / (Math.sqrt(a * a + b * b) || .0001)) * weight(v, u) * (witness.has(u) ? .8 : 1);
         dx += a * pull;
         dy += b * pull;
       }
@@ -126,26 +181,18 @@ globalThis.obstructionDrawing = function obstructionDrawing(graph, proof) {
         if (v === u) continue;
         const a = x - points[u][0], b = y - points[u][1];
         const d2 = a * a + b * b || 1e-8;
-        const push = .08 / d2 + 6 * Math.max(0, .58 / Math.sqrt(d2) - 1);
-        dx += a * push;
-        dy += b * push;
+        const push = .16 * Math.max(0, 1 / d2 - 1 / 25) + 7 * Math.max(0, .61 / Math.sqrt(d2) - 1);
+        dx += a * push * 1.5;
+        dy += b * push / 1.5;
       }
       const step = Math.min(.09, .24 * (1 - round / rounds) / Math.hypot(dx, dy));
       delta[v][0] = dx * step;
       delta[v][1] = dy * step;
     }
-    // Open space for the certificate gradually, so nearby vertices can
-    // change sides early on. There is no outer boundary or prescribed radius.
-    const open = Math.min(1, 2 * round / rounds);
-    const w = (halfWidth + .56) * open, h = 1.56 * open;
     for (const v of outside) {
-      const p = points[v];
-      p[0] += delta[v][0];
-      p[1] += delta[v][1];
-      if (Math.abs(p[0]) < w && Math.abs(p[1]) < h) {
-        const axis = w - Math.abs(p[0]) < h - Math.abs(p[1]) ? 0 : 1;
-        p[axis] = (p[axis] < 0 ? -1 : 1) * (axis ? h : w);
-      }
+      points[v][0] += delta[v][0];
+      points[v][1] += delta[v][1];
+      clearPattern(points[v]);
     }
   }
 
@@ -160,7 +207,7 @@ globalThis.obstructionDrawing = function obstructionDrawing(graph, proof) {
   function cost(v, p, best) {
     const x = Math.abs(p[0]), y = Math.abs(p[1]);
     if (x < halfWidth + .35 && y < 1.35) return Infinity;
-    let score = 10 * (Math.max(0, x - 4.3) ** 2 + Math.max(0, y - 3.6) ** 2);
+    let score = .65 * ((p[0] - home[v][0]) ** 2 + (p[1] - home[v][1]) ** 2);
     for (let j = 0; j < points.length; j++) {
       if (v === j) continue;
       const d2 = (p[0] - points[j][0]) ** 2 + (p[1] - points[j][1]) ** 2;

@@ -146,3 +146,22 @@ test('the file import layout keeps gray neighbors together and reduces crossings
     }
   }
 });
+
+test('a witness on either end of a drawing stays on that end after fitting the whole graph', () => {
+  for (const name of ['Complete · K₅', 'Bipartite · K₃,₃']) {
+    const graph = structuredClone(examples[name]);
+    const n = graph.labels.length;
+    const grid = examples['Grid · 4 × 6'];
+    graph.labels.push(...grid.labels.map(label => 'grid' + label));
+    graph.edges.push(...grid.edges.map(([a, b]) => [a + n, b + n]), [0, n]);
+    for (const side of [-1, 1]) {
+      graph.points = graph.labels.map((_, v) => v < n
+        ? [side * 10 + Math.cos(v), Math.sin(v)]
+        : [(v - n) % 6 - 2.5, Math.floor((v - n) / 6)]);
+      const points = checkLayout(graph);
+      const gray = points.slice(n).map(p => side * p[0]);
+      const red = points.slice(0, n).map(p => side * p[0]);
+      assert.ok(Math.max(...gray) < Math.min(...red), name + ' lost its position on side ' + side);
+    }
+  }
+});

@@ -248,6 +248,14 @@
         (proof.right.length
           ? 'A simple planar bipartite graph on six vertices has at most eight edges. K₃,₃ has nine.'
           : 'A simple planar graph on five vertices has at most nine edges. K₅ has ten.');
+      if (graph.edges.length > proof.witness.length) {
+        const last = proof.witness.at(-1) + 1;
+        $('summary').textContent += ' We try removing later edges first.';
+        if (last < graph.edges.length) {
+          $('summary').textContent += ' The first ' + last + ' edges already contain this ' + type + ' pattern.';
+        }
+        $('summary').textContent += ' Changing the edge order can reveal another obstruction.';
+      }
       drawing = GraphView.mount(svg, graph, proof, GraphView.scene(graph, proof, 'redraw'), inputScreen);
       paint();
     }

@@ -73,32 +73,50 @@ globalThis.GraphView = (() => {
   // Project each nearby label onto the chord. At that fraction t along
   // a quadratic Bézier, the sideways offset is 2t(1-t) times the bend
   // of the control point. Try straight first, then gentle bends each way.
-  function bend([x, y], [u, v], points, core, halfWidth) {
+  function bend([x, y], [u, v], points, core, halfWidth, chords) {
     const dx = u - x, dy = v - y, length = Math.hypot(dx, dy);
     const obstacles = [];
+    const projected = [];
     for (const p of points) {
       const px = p[0] - x, py = p[1] - y;
       const t = (dx * px + dy * py) / (length * length);
-      if (t <= .001 || t >= .999) continue;
       const offset = (py * dx - px * dy) / length;
+      if (chords) projected.push([t, offset]);
+      if (t <= .001 || t >= .999) continue;
       if (Math.abs(offset) > .45 * length + .32) continue;
       const fixed = core.has(p);
-      obstacles.push([2 * t * (1 - t) * length, offset, fixed ? .32 : .17, fixed ? 27 : 6]);
+      obstacles.push([2 * t * (1 - t) * length, offset, fixed ? .34 : .19, fixed ? 160 : 40, 2 - 4 * t]);
+    }
+    // Approximate crossings against the other edges as straight segments.
+    // Clip each segment to the span of this edge, in chord coordinates.
+    const spans = [];
+    if (chords) {
+      for (const [a, b] of chords) {
+        const [t, h] = projected[a], [s, k] = projected[b];
+        if (Math.max(t, s) <= 0 || Math.min(t, s) >= 1) continue;
+        const lo = Math.max(0, Math.min(1, t)), hi = Math.max(0, Math.min(1, s));
+        const slope = Math.abs(t - s) > 1e-8 ? (k - h) / (s - t) : 0;
+        spans.push([h + slope * (lo - t), k + slope * (hi - s), 2 * lo * (1 - lo) * length, 2 * hi * (1 - hi) * length]);
+      }
     }
     let curve = 0, best = Infinity;
-    for (let i = 0; i <= 30; i++) {
-      const c = (i % 2 ? -1 : 1) * Math.ceil(i / 2) * .06;
-      let cost = 13 * c * c;
+    for (let i = 0; i <= 60; i++) {
+      const c = (i % 2 ? -1 : 1) * Math.ceil(i / 2) * .03;
+      let cost = 20 * c * c;
       if (cost >= best) break;
-      for (const [factor, offset, radius, weight] of obstacles) {
-        const d = Math.abs(factor * c - offset);
+      for (const [factor, offset, radius, weight, slope] of obstacles) {
+        const d = Math.abs(factor * c - offset) / Math.sqrt(1 + c * c * slope * slope);
         if (d < radius) cost += weight * (1 - (d / radius) ** 2);
       }
       // Charge for the portion of the arc passing through the red paths.
       for (let j = 1; j < 12; j++) {
         const t = j / 12, shift = 2 * t * (1 - t) * c;
         if (Math.abs(x + dx * t - dy * shift) < halfWidth + .08 &&
-            Math.abs(y + dy * t + dx * shift) < 1.08) cost += 2.2;
+            Math.abs(y + dy * t + dx * shift) < 1.08) cost += 10;
+      }
+      if (cost >= best) continue;
+      for (const [a, b, first, last] of spans) {
+        if ((a - c * first) * (b - c * last) < -1e-7) cost += 2.5;
       }
       if (cost < best) {
         best = cost;
@@ -117,6 +135,7 @@ globalThis.GraphView = (() => {
     const anchors = new Set([...core].map(v => points[v]));
     const bounds = points.slice();
     const obstacles = points.length * edges.length <= 150000 ? points : anchors;
+    const chords = obstacles === points && edges.length <= 550 ? graph.edges : null;
     const order = new Map();
     for (const path of proof.paths || []) {
       path.edges.forEach((id, i) => order.set(id, { from: path.vertices[i], step: order.size }));
@@ -124,7 +143,7 @@ globalThis.GraphView = (() => {
     const wires = [...edges].sort((a, b) => a.path - b.path).map(({ a, b, id, path }) => {
       if (order.has(id) && order.get(id).from !== a) [a, b] = [b, a];
       const curve = path < 0 && !proof.planar
-        ? bend(points[a], points[b], obstacles, anchors, proof.right.length ? 1.55 : 1) : 0;
+        ? bend(points[a], points[b], obstacles, anchors, proof.right.length ? 1.55 : 1, chords) : 0;
       if (curve) {
         // Include the arc in Fit, even when it bows outside the vertex bounds.
         const [x, y] = points[a], dx = points[b][0] - x, dy = points[b][1] - y;

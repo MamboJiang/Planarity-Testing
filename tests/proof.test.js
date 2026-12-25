@@ -133,3 +133,20 @@ test('repository examples can be decided on contents and supply checkable certif
     if (!planar) checkWitness(graph, proof);
   }
 });
+
+test('the same stress graph gives different certificates when the first ten edges form a K5', () => {
+  const graph = parseGraph(fs.readFileSync('test_files/stress test.txt', 'utf8'));
+  const original = analyzeGraph(graph);
+  assert.equal(original.type, 'K₃,₃');
+  assert.deepEqual(original.witness.map(id => id + 1), [3, 4, 5, 11, 12, 13, 18, 19, 20]);
+  assert.ok(Planarity.test(graph.labels.length, graph.edges.slice(0, 19)));
+  assert.ok(!Planarity.test(graph.labels.length, graph.edges.slice(0, 20)));
+
+  const inClique = ([a, b]) => a < 5 && b < 5;
+  const edges = graph.edges.filter(inClique).concat(graph.edges.filter(edge => !inClique(edge)));
+  assert.deepEqual(new Set(edges), new Set(graph.edges));
+  const reordered = analyzeGraph({ ...graph, edges });
+  assert.equal(reordered.type, 'K₅');
+  assert.deepEqual(reordered.left, [0, 1, 2, 3, 4]);
+  assert.deepEqual(reordered.witness, Array.from({ length: 10 }, (_, i) => i));
+});
