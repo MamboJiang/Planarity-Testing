@@ -1,8 +1,23 @@
 # Planarity Inspector in the browser
 
-**Open [browser/index.html](browser/index.html) from a local checkout.** The app runs in the browser from a file URL, including with networking turned off. There is no server, package installation, build step or runtime library. For a portable copy, move the entire `browser/` folder or create one HTML file with the optional command below.
+**Unzip the project and open [browser/index.html](browser/index.html).** The editor, planarity test, certificate search, drawing and animation run locally, even offline. No server, Python, Node.js or package installation is needed to use the app.
 
-This branch keeps the original hackathon files in `Frontend/` and `Backend/` for comparison. The browser app does not load either directory. The [original snapshot at 9cafbf2](https://github.com/MamboJiang/Planarity-Testing/tree/9cafbf213fd4df8a4d3920d1203d1d61d95d90c1) includes the old setup instructions and screenshots.
+**Quick check.** Drop [k33_non_planar.txt](test_files/k33_non_planar.txt) onto the page. You should see six vertices, nine red edges and a K₃,₃ verdict. Select one edge and test the graph without it. The result should become planar. Choose **Undo removal** to restore the graph.
+
+## Where to make changes
+
+Edit the files in `browser/` and reload `browser/index.html`. Export work you want to keep before reloading. The optional single-file HTML is a generated copy and needs to be rebuilt after edits.
+
+| Area | Source files in `browser/` |
+| --- | --- |
+| Interface, import and editing | `index.html`, `style.css`, `app.js`, `input.js`, `editor.js`, `editor.css` |
+| Planarity decision and certificate | `planarity.js`, `proof.js` |
+| Planar layouts | `drawing.js`, `balanced.js` |
+| Non-planar layout, SVG drawing and playback | `obstruction.js`, `graph.js`, `motion.js` |
+
+Keep the original vertex and edge IDs when changing the drawing. The editor, red paths and playback use those IDs to refer to the same input. See [the layout study](docs/layout-research.md) for examples and the [developer commands](#optional-developer-commands) for tests.
+
+The [original hackathon snapshot](https://github.com/MamboJiang/Planarity-Testing/tree/9cafbf213fd4df8a4d3920d1203d1d61d95d90c1) preserves the previous server and client for comparison. This version has no HTTP API or mock response fallback.
 
 ## Draw or load your own graph
 
